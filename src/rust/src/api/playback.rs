@@ -118,8 +118,13 @@ pub async fn get_queue(ctx: &AppContext) -> Vec<SimpleTrackDto> {
 pub async fn get_history(ctx: &AppContext) -> Vec<SimpleTrackDto> {
     let (liked_ids, disliked_ids) = ctx.audio.state.read().await.liked.snapshot();
     ctx.audio.signals.history.with(|h| {
-        h.iter()
-            .map(|t| SimpleTrackDto::from_yandex(t, &liked_ids, &disliked_ids))
+        h.entries()
+            .filter_map(|entry| {
+                let mut track = entry.track.clone()?;
+                track.is_liked = liked_ids.contains(&entry.id);
+                track.is_disliked = disliked_ids.contains(&entry.id);
+                Some(track)
+            })
             .collect()
     })
 }

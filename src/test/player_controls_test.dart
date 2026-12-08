@@ -1,7 +1,10 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/features/core/views/layout/player_bar.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/home/views/home_view.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
@@ -9,6 +12,7 @@ PlaybackState state({
   int volume = 50,
   bool playing = false,
   bool wave = false,
+  bool explicit = false,
 }) => PlaybackState(
   isPlaying: playing,
   isBuffering: false,
@@ -19,21 +23,113 @@ PlaybackState state({
   queueCount: 2,
   queueIndex: 0,
   currentWaveSeeds: wave ? ['track:1'] : [],
-  currentTrack: const SimpleTrackDto(
+  currentTrack: SimpleTrackDto(
     id: '1',
     title: 'Track',
-    artists: [],
+    artists: const [TrackArtistDto(id: '1', name: 'Artist')],
     durationMs: 1000,
     isLiked: false,
     isDisliked: false,
-    isExplicit: false,
+    isExplicit: explicit,
   ),
 );
 
 void main() {
+  void expectTrackHeaderAlignment(WidgetTester tester) {
+    final title = tester.getRect(find.text('Track'));
+    final artist = tester.getRect(find.text('Artist'));
+    final badge = tester.getRect(find.byTooltip('Взрослый контент'));
+    final actions = tester.getRect(find.byTooltip('Действия'));
+    expect(badge.top, closeTo(title.top + 2, 1));
+    expect(actions.center.dy, closeTo((title.top + artist.bottom) / 2, 1));
+  }
+
+  void expectVolumeSpacing(WidgetTester tester) {
+    final mute = find.widgetWithIcon(IconButton, Icons.volume_up_rounded);
+    final device = find.widgetWithIcon(IconButton, Icons.speaker_group_rounded);
+    final slider = tester.getRect(find.byType(CommonVolumeSlider));
+    expect(tester.getSize(mute), tester.getSize(device));
+    final leftGap = slider.left - tester.getRect(mute).right;
+    final rightGap = tester.getRect(device).left - slider.right;
+    expect(leftGap, greaterThan(0));
+    expect(leftGap, closeTo(rightGap, 0.01));
+    expect(tester.widget<Icon>(find.byIcon(Icons.volume_up_rounded)).size, 24);
+  }
+
   tearDown(() {
     playerStateSignal.value = null;
+    playerProgressSignal.value = null;
     activeCollectionSignal.value = null;
+  });
+
+  testWidgets('rapid seeks commit only the last position after 100 ms', (
+    tester,
+  ) async {
+    playerStateSignal.value = state();
+    playerProgressSignal.value = const PlaybackProgressDto(
+      positionMs: 0,
+      durationMs: 1000,
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(child: CommonProgressSlider(compact: true)),
+        ),
+      ),
+    );
+    final timeline = tester.getRect(find.byType(CommonProgressSlider));
+    await tester.tapAt(
+      Offset(timeline.left + timeline.width / 3, timeline.center.dy),
+    );
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(
+      Offset(timeline.right - timeline.width / 3, timeline.center.dy),
+    );
+    await tester.pump(const Duration(milliseconds: 99));
+    expect(playerProgressSignal.value?.positionMs, 0);
+    await tester.pump(const Duration(milliseconds: 1));
+    final lastPosition = playerProgressSignal.value!.positionMs;
+    expect(lastPosition, greaterThan(500));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(playerProgressSignal.value?.positionMs, greaterThan(lastPosition));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'desktop panel aligns track actions and spaces volume buttons evenly',
+    (tester) async {
+      playerStateSignal.value = state(explicit: true);
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: PlayerBar())),
+      );
+      final actions = find.byTooltip('Действия');
+      expectTrackHeaderAlignment(tester);
+      expectVolumeSpacing(tester);
+      await tester.tap(actions);
+      await tester.pumpAndSettle();
+      expect(find.text('Добавить в плейлист'), findsOneWidget);
+      expect(find.text('Скопировать ссылку'), findsOneWidget);
+    },
+  );
+
+  testWidgets('home aligns track actions and spaces volume buttons evenly', (
+    tester,
+  ) async {
+    playerStateSignal.value = state(explicit: true);
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: HomeView())),
+    );
+    expectTrackHeaderAlignment(tester);
+    expectVolumeSpacing(tester);
+    await tester.tap(find.byTooltip('Действия'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить в плейлист'), findsOneWidget);
+    expect(find.text('Скопировать ссылку'), findsOneWidget);
   });
 
   testWidgets('collection play button highlights only its playing collection', (

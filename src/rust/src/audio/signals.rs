@@ -5,6 +5,7 @@ use tokio::sync::watch;
 use yandex_music::model::track::Track;
 
 use crate::audio::enums::RepeatMode;
+use crate::audio::history::HistoryState;
 use crate::audio::monitor::Monitor;
 use crate::util::reactive::Signal;
 
@@ -25,7 +26,7 @@ pub struct AudioSignals {
     pub volume: Signal<u8>,
     pub is_muted: Signal<bool>,
     pub queue: Signal<Vector<Track>>,
-    pub history: Signal<Vector<Track>>,
+    pub(crate) history: Signal<HistoryState>,
     pub queue_index: Signal<usize>,
     pub queue_length: Signal<usize>,
     pub repeat_mode: Signal<RepeatMode>,
@@ -69,7 +70,7 @@ impl AudioSignals {
             volume: Signal::new(100),
             is_muted: Signal::new(false),
             queue: Signal::new(Vector::new()),
-            history: Signal::new(Vector::new()),
+            history: Signal::new(HistoryState::default()),
             queue_index: Signal::new(0),
             queue_length: Signal::new(0),
             repeat_mode: Signal::new(RepeatMode::None),
@@ -139,9 +140,8 @@ impl AudioSignals {
         self.buffered_ratio.set(ratio.clamp(0.0, 1.0));
     }
 
-    pub fn set_queue(&self, queue: Vector<Track>, history: Vector<Track>, index: usize) {
+    pub fn set_queue(&self, queue: Vector<Track>, index: usize) {
         self.queue.set(queue.clone());
-        self.history.set(history);
         self.queue_index.set(index);
         self.queue_length.set(queue.len());
         self.changed.send_replace(());
@@ -160,11 +160,6 @@ impl AudioSignals {
 
     pub fn set_shuffled(&self, shuffled: bool) {
         self.is_shuffled.set(shuffled);
-        self.changed.send_replace(());
-    }
-
-    pub fn set_history(&self, history: Vector<Track>) {
-        self.history.set(history);
         self.changed.send_replace(());
     }
 

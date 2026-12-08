@@ -15,6 +15,31 @@ TextStyle trackTitleStyle(
   decoration: decoration,
 );
 
+class TrackTitleWithBadge extends StatelessWidget {
+  final Widget title;
+  final bool isExplicit;
+
+  const TrackTitleWithBadge({
+    required this.title,
+    required this.isExplicit,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Flexible(child: title),
+      if (isExplicit)
+        const Padding(
+          padding: EdgeInsets.only(top: 2),
+          child: ExplicitTrackBadge(),
+        ),
+    ],
+  );
+}
+
 class ExplicitTrackBadge extends StatelessWidget {
   const ExplicitTrackBadge({super.key});
   @override

@@ -132,7 +132,7 @@ impl AudioSystem {
             track_progress_inner,
         );
 
-        queue.init_recent_wave_tracks(db.clone()).await;
+        queue.init_history(db.clone()).await;
 
         let state = Arc::new(RwLock::new(SystemState::default()));
         queue.set_library(state.clone());
@@ -416,6 +416,9 @@ impl AudioSystem {
                             let _ = tx.send(AudioMessage::TrackMetadataResolved(full)).await;
                         }
                     });
+                }
+                if !soft_reload {
+                    self.queue.record_history(&track, false);
                 }
                 self.controller.play_track(track, start_paused, position, soft_reload).await;
                 return;

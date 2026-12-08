@@ -20,7 +20,7 @@ use crate::audio::fetcher::{
     FetchState, WAVE_VISIBLE_TRACKS, WaveExtensionHandles, WaveTrackEvent, WaveTrackOutcome,
     is_usable_wave_session,
 };
-use crate::audio::history::HistoryState;
+use crate::audio::history::{HistoryEntry, HistoryState};
 use crate::audio::prefetcher::UrlPrefetcher;
 use crate::audio::shuffle::ShuffleState;
 
@@ -65,18 +65,20 @@ mod fetch_policy {
     use super::Track;
     use super::Vector;
     use super::WaveTrackEvent;
-    use super::as_wave_seed;
 
     pub(super) const MAX_HISTORY_SEEDS: usize = 20;
 
     pub(super) fn history_seeds(history: &HistoryState) -> Vec<String> {
-        let len = history.entries.len();
-        history
-            .entries
-            .iter()
-            .skip(len.saturating_sub(MAX_HISTORY_SEEDS))
-            .map(as_wave_seed)
-            .collect()
+        let mut seeds: Vec<_> = history.entries().rev()
+            .filter_map(|entry| entry.track.as_ref())
+            .take(MAX_HISTORY_SEEDS)
+            .map(|track| match &track.album_id {
+                Some(album) => format!("{}:{}", track.id, album),
+                None => track.id.clone(),
+            })
+            .collect();
+        seeds.reverse();
+        seeds
     }
 
     pub(super) fn playlist_needs_topup(
@@ -180,7 +182,7 @@ struct QueueSignals {
 
 impl QueueSignals {
     fn new(inner: AudioSignals) -> Self {
-        inner.set_queue(Vector::new(), Vector::new(), 0);
+        inner.set_queue(Vector::new(), 0);
         inner.set_repeat_mode(RepeatMode::None);
         inner.set_shuffled(false);
         Self { inner }
@@ -206,10 +208,6 @@ impl QueueSignals {
         let len = queue.len();
         self.inner.queue.set(queue);
         self.inner.queue_length.set(len);
-    }
-
-    fn set_history(&self, history: Vector<Track>) {
-        self.inner.history.set(history);
     }
 
     fn set_index(&self, index: usize) {
@@ -241,29 +239,6 @@ impl QueueSignals {
     }
 }
 
-// Recent wave outcomes are independent of the navigation history and survive
-// station changes. A skipped track expires after 100 newer unique outcomes.
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
-struct RecentWaveTracks(VecDeque<(String, bool)>);
-
-impl RecentWaveTracks {
-    fn record(&mut self, id: &str, skipped: bool) {
-        use crate::util::track::CleanId;
-        let id = id.to_base_id().to_string();
-        self.0.retain(|(old, _)| old != &id);
-        self.0.push_back((id, skipped));
-        while self.0.len() > 300 { self.0.pop_front(); }
-    }
-
-    #[cfg(test)]
-    fn contains(&self, id: &str) -> bool {
-        use crate::util::track::CleanId;
-        let id = id.to_base_id();
-        self.0.iter().rev().enumerate().any(|(age, (old, skipped))|
-            old == id && (!skipped || age < 100))
-    }
-}
-
 pub struct QueueManager {
     api: Arc<ApiService>,
     library: Option<Arc<tokio::sync::RwLock<crate::audio::state::SystemState>>>,
@@ -277,15 +252,12 @@ pub struct QueueManager {
 
     shuffle: ShuffleState,
 
-    history: HistoryState,
-
     fetch: FetchState,
 
     wave_buffer: VecDeque<Track>,
     wave_feedbacks: Vec<WaveTrackEvent>,
     wave_feedback_sent: bool,
-    recent_wave_tracks: RecentWaveTracks,
-    recent_wave_save: Option<tokio::sync::mpsc::UnboundedSender<RecentWaveTracks>>,
+    history_save: Option<tokio::sync::watch::Sender<HistoryState>>,
     track_progress: Arc<TrackProgress>,
     /// Bumped on every load()/clear() to invalidate stale background tasks
     /// (wave_by_seed session creation).
@@ -310,38 +282,75 @@ impl QueueManager {
             signals: QueueSignals::new(signals),
             playback_context: Arc::new(Mutex::new(PlaybackContext::Standalone)),
             shuffle: ShuffleState::inactive(),
-            history: HistoryState::empty(),
             fetch: FetchState::new(),
             wave_buffer: VecDeque::new(),
             wave_feedbacks: Vec::new(),
             wave_feedback_sent: false,
-            recent_wave_tracks: RecentWaveTracks::default(),
-            recent_wave_save: None,
+            history_save: None,
             track_progress,
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
-    pub async fn init_recent_wave_tracks(&mut self, db: Arc<tokio::sync::Mutex<crate::db::AppDatabase>>) {
-        self.recent_wave_tracks = db.lock().await.load_setting("recent_wave_tracks_v1")
-            .await.ok().flatten().unwrap_or_default();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RecentWaveTracks>();
+    pub async fn init_history(&mut self, db: Arc<tokio::sync::Mutex<crate::db::AppDatabase>>) {
+        const KEY: &str = "playback_history_v1";
+        const LEGACY_KEY: &str = "recent_wave_tracks_v1";
+        let history = {
+            let mut db = db.lock().await;
+            match db.load_setting::<Vec<HistoryEntry>>(KEY).await {
+                Ok(Some(saved)) => HistoryState::from_saved(saved),
+                Ok(None) => {
+                    let legacy = db.load_setting::<Vec<(String, bool)>>(LEGACY_KEY).await;
+                    match legacy {
+                        Ok(Some(entries)) => {
+                            let ids: Vec<_> = entries.iter().map(|(id, _)| id.clone()).collect();
+                            let metadata = db.get_track_metadata(&ids).await.unwrap_or_default();
+                            let history = HistoryState::from_legacy(entries, metadata);
+                            let entries: Vec<_> = history.entries().collect();
+                            match db.save_setting(KEY, &entries).await {
+                                Ok(()) => {
+                                    if let Err(error) = db.delete_setting(LEGACY_KEY).await {
+                                        error!(?error, "legacy_history_cleanup_failed");
+                                    }
+                                }
+                                Err(error) => error!(?error, "playback_history_migration_failed"),
+                            }
+                            history
+                        }
+                        Ok(None) => HistoryState::default(),
+                        Err(error) => {
+                            error!(?error, "legacy_history_load_failed");
+                            HistoryState::default()
+                        }
+                    }
+                }
+                Err(error) => {
+                    error!(?error, "playback_history_load_failed");
+                    HistoryState::default()
+                }
+            }
+        };
+        let (tx, mut rx) = tokio::sync::watch::channel(history.clone());
+        self.signals.inner.history.set(history);
         tokio::spawn(async move {
-            while let Some(mut recent) = rx.recv().await {
-                while let Ok(newer) = rx.try_recv() { recent = newer; }
-                if let Err(error) = db.lock().await.save_setting("recent_wave_tracks_v1", &recent).await {
-                    error!(?error, "wave_history_save_failed");
+            while rx.changed().await.is_ok() {
+                let history = rx.borrow_and_update().clone();
+                let entries: Vec<_> = history.entries().collect();
+                if let Err(error) = db.lock().await.save_setting(KEY, &entries).await {
+                    error!(?error, "playback_history_save_failed");
                 }
             }
         });
-        self.recent_wave_save = Some(tx);
+        self.history_save = Some(tx);
     }
 
-    fn remember_wave_outcome(&mut self, track: &Track, skipped: bool) {
-        self.recent_wave_tracks.record(&track.id, skipped);
-        if let Some(tx) = &self.recent_wave_save {
-            let _ = tx.send(self.recent_wave_tracks.clone());
+    pub(super) fn record_history(&mut self, track: &Track, skipped: bool) {
+        let mut history = self.signals.inner.history.get();
+        history.record_track(track, skipped);
+        if let Some(tx) = &self.history_save {
+            tx.send_replace(history.clone());
         }
+        self.signals.inner.history.set(history);
     }
 
     pub fn set_library(&mut self, library: Arc<tokio::sync::RwLock<crate::audio::state::SystemState>>) {
@@ -355,10 +364,9 @@ impl QueueManager {
     async fn filter_wave_tracks_inner(&self, tracks: Vector<Track>, keep_current: bool, exclude_recent: bool) -> Vector<Track> {
         use crate::util::track::CleanId;
         let current = if keep_current { self.signals.inner.current_track_id.get() } else { None };
-        let blocked: std::collections::HashSet<&str> = if exclude_recent {
-            self.recent_wave_tracks.0.iter().rev().enumerate()
-                .filter(|(age, (_, skipped))| !skipped || *age < 100)
-                .map(|(_, (id, _))| id.as_str()).collect()
+        let history = self.signals.inner.history.get();
+        let blocked: std::collections::HashSet<_> = if exclude_recent {
+            history.blocked_ids().collect()
         } else {
             std::collections::HashSet::new()
         };
@@ -424,11 +432,9 @@ impl QueueManager {
 
         *self.playback_context.lock() = context;
         self.shuffle.reset();
-        self.history.reset();
         self.wave_buffer.clear();
         self.wave_feedbacks.clear();
         self.wave_feedback_sent = false;
-        self.signals.set_history(Vector::new());
         self.signals.set_shuffled(false);
 
         if start_index >= tracks.len() {
@@ -526,8 +532,7 @@ impl QueueManager {
         if keep_shuffle { self.toggle_shuffle(); }
         let start = self.signals.index();
         let track = self.signals.queue().get(start).cloned();
-        if let Some(t) = &track {
-            self.commit_track_to_history(t.clone());
+        if track.is_some() {
             self.update_prefetch_interest();
         }
         track
@@ -701,7 +706,7 @@ impl QueueManager {
         }
         if self.in_wave() && !self.wave_feedback_sent {
             if let Some(track) = self.signals.queue().get(self.signals.index()).cloned() {
-                self.remember_wave_outcome(&track, true);
+                self.record_history(&track, true);
                 self.wave_feedbacks.push(wave_feedback::build_event(
                     &track,
                     WaveTrackOutcome::Skipped,
@@ -731,7 +736,7 @@ impl QueueManager {
                 self.wave_feedback_sent = true;
                 return;
             }
-            self.remember_wave_outcome(&track, false);
+            self.record_history(&track, false);
             self.wave_feedbacks.push(wave_feedback::build_event(
                 &track,
                 WaveTrackOutcome::Finished,
@@ -764,7 +769,6 @@ impl QueueManager {
         self.signals.set_index(index);
         self.wave_feedback_sent = false;
         let track = self.signals.queue().get(index).cloned()?;
-        self.commit_track_to_history(track.clone());
 
         if self.in_wave() {
             let queue_len = self.signals.queue().len();
@@ -851,14 +855,12 @@ impl QueueManager {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.signals.set_queue(Vector::new());
         self.signals.set_index(0);
-        self.signals.set_history(Vector::new());
         self.signals.set_repeat_mode(RepeatMode::None);
         self.signals.set_shuffled(false);
         self.signals.set_wave_seeds(Vec::new());
         self.signals.inner.set_stream_info(None);
 
         self.shuffle.reset();
-        self.history.reset();
         self.wave_buffer.clear();
         self.wave_feedbacks.clear();
         self.wave_feedback_sent = false;
@@ -966,7 +968,7 @@ impl QueueManager {
     /// the prefetch buffer. Sending future tracks as `queue` confuses the
     /// recommender and contributes to wave resets.
     fn build_wave_history_seeds(&self) -> Vec<String> {
-        fetch_policy::history_seeds(&self.history)
+        fetch_policy::history_seeds(&self.signals.inner.history.get())
     }
 
     /// Prepend failed page feedbacks so they are retried with the next page.
@@ -1077,11 +1079,6 @@ impl QueueManager {
             .collect();
 
         self.url_prefetcher.update(needed, current_id);
-    }
-
-    fn commit_track_to_history(&mut self, track: Track) {
-        self.history.push(track);
-        self.signals.set_history(self.history.as_vector());
     }
 
     pub fn toggle_repeat_mode(&mut self) {
@@ -1426,7 +1423,7 @@ mod tests {
         let library = Arc::new(tokio::sync::RwLock::new(crate::audio::state::SystemState::default()));
         library.write().await.liked.set_dislike_status("blocked", true);
         q.set_library(library);
-        q.recent_wave_tracks.record("recent:1", false);
+        q.record_history(&test_track("recent:1"), false);
         let tracks: Vector<Track> = ["recent:2", "blocked", "fresh"].into_iter().map(test_track).collect();
         let filtered = q.filter_wave_tracks(tracks.clone(), false).await;
         assert_eq!(filtered.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["fresh"]);
@@ -1434,30 +1431,11 @@ mod tests {
         assert_eq!(fallback.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["recent:2", "fresh"]);
     }
 
-    #[test]
-    fn recent_wave_outcomes_expire_and_normalize_ids() {
-        let mut recent = RecentWaveTracks::default();
-        recent.record("123:45", true);
-        assert!(recent.contains("123:99"));
-        for i in 0..99 { recent.record(&format!("track{i}"), false); }
-        assert!(recent.contains("123"));
-        recent.record("next", false);
-        assert!(!recent.contains("123"));
-        recent.record("123", false);
-        for i in 0..299 { recent.record(&format!("new{i}"), false); }
-        assert!(recent.contains("123"));
-        recent.record("last", false);
-        assert!(!recent.contains("123"));
-        let saved = serde_json::to_string(&recent).unwrap();
-        let loaded: RecentWaveTracks = serde_json::from_str(&saved).unwrap();
-        assert!(loaded.contains("last"));
-    }
-
     #[tokio::test]
     async fn wave_history_seeds_are_played_in_order() {
         let mut q = manager().await;
         for i in 0..5 {
-            q.history.push(test_track(&format!("t{i}")));
+            q.record_history(&test_track(&format!("t{i}")), false);
         }
         // Playback order (oldest -> newest), no future/buffered tracks.
         let seeds = q.build_wave_history_seeds();
@@ -1468,7 +1446,7 @@ mod tests {
     async fn wave_history_seeds_cap_at_20_newest() {
         let mut q = manager().await;
         for i in 0..25 {
-            q.history.push(test_track(&format!("t{i}")));
+            q.record_history(&test_track(&format!("t{i}")), false);
         }
         let seeds = q.build_wave_history_seeds();
         assert_eq!(seeds.len(), 20);

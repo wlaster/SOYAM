@@ -15,18 +15,7 @@ foreach ($required in @('soyam.exe', 'yayma.dll', 'flutter_windows.dll', 'data/f
 if ((Test-Path -LiteralPath $portable) -or (Test-Path -LiteralPath $archive)) {
     throw "Release package already exists: $stem. Move the previous package before packaging again."
 }
-if (-not $RuntimeDirectory) {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    if (Test-Path -LiteralPath $vswhere) {
-        $installations = & $vswhere -all -products '*' -property installationPath
-        $RuntimeDirectory = $installations | ForEach-Object {
-            Get-ChildItem -Path (Join-Path $_ 'VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT') -Directory -ErrorAction SilentlyContinue
-        } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-    }
-}
-if (-not $RuntimeDirectory -or -not (Test-Path -LiteralPath (Join-Path $RuntimeDirectory 'msvcp140.dll'))) {
-    throw 'MSVC x64 redistributable runtime not found. Specify -RuntimeDirectory.'
-}
+$RuntimeDirectory = & (Join-Path $PSScriptRoot 'Find-WindowsRuntime.ps1') -RuntimeDirectory $RuntimeDirectory
 New-Item -ItemType Directory -Path $portable -Force | Out-Null
 # Exclude an obsolete runner left by a build made before the executable rename.
 Get-ChildItem -LiteralPath $release | Where-Object { $_.Name -notin @('yayma.exe', 'yayma.pdb', 'soyam.pdb') } | ForEach-Object {

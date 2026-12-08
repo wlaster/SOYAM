@@ -12,6 +12,8 @@ import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/hover_scale.dart';
 import 'package:yayma/src/features/core/views/widgets/quality_selector.dart';
+import 'package:yayma/src/features/core/views/widgets/track_actions_button.dart';
+import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -142,7 +144,8 @@ class _TrackInfoState extends State<_TrackInfo> {
       builder: (context) {
         final meta = trackMetadataSignal();
         final isPlaying = isPlayingSignal();
-        if (meta.id == null) return const SizedBox();
+        final trackId = meta.id;
+        if (trackId == null) return const SizedBox();
         final cs = Theme.of(context).colorScheme;
 
         return Row(
@@ -200,51 +203,83 @@ class _TrackInfoState extends State<_TrackInfo> {
             ),
             const SizedBox(width: 16),
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: MouseRegion(
-                          onEnter: (_) => _isTitleHovered.value = true,
-                          onExit: (_) => _isTitleHovered.value = false,
-                          cursor: meta.albumId != null
-                              ? SystemMouseCursors.click
-                              : SystemMouseCursors.basic,
-                          child: ValueListenableBuilder<bool>(
-                            valueListenable: _isTitleHovered,
-                            builder: (context, hovered, _) {
-                              return GestureDetector(
-                                onTap: () {
-                                  if (meta.albumId != null) {
-                                    navigateTo(AppSection.album, meta.albumId);
-                                  }
-                                },
-                                child: Text(
-                                  meta.title,
-                                  style: trackTitleStyle(
-                                    context,
-                                    decoration: hovered && meta.albumId != null
-                                        ? TextDecoration.underline
-                                        : null,
+                  Flexible(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: TrackTitleWithBadge(
+                                isExplicit: meta.isExplicit,
+                                title: MouseRegion(
+                                  onEnter: (_) => _isTitleHovered.value = true,
+                                  onExit: (_) => _isTitleHovered.value = false,
+                                  cursor: meta.albumId != null
+                                      ? SystemMouseCursors.click
+                                      : SystemMouseCursors.basic,
+                                  child: ValueListenableBuilder<bool>(
+                                    valueListenable: _isTitleHovered,
+                                    builder: (context, hovered, _) {
+                                      return GestureDetector(
+                                        onTap: () {
+                                          if (meta.albumId != null) {
+                                            navigateTo(
+                                              AppSection.album,
+                                              meta.albumId,
+                                            );
+                                          }
+                                        },
+                                        child: Text(
+                                          meta.title,
+                                          style: trackTitleStyle(
+                                            context,
+                                            decoration:
+                                                hovered && meta.albumId != null
+                                                ? TextDecoration.underline
+                                                : null,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      );
+                                    },
                                   ),
-                                  overflow: TextOverflow.ellipsis,
                                 ),
-                              );
-                            },
-                          ),
+                              ),
+                            ),
+                            if (meta.version != null)
+                              Flexible(
+                                child: TrackVersionWidget(
+                                  version: meta.version,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                      if (meta.isExplicit) const ExplicitTrackBadge(),
-                      TrackVersionWidget(version: meta.version, fontSize: 12),
-                    ],
+                        ArtistNamesWidget(
+                          artists: meta.artists,
+                          fontSize: 16,
+                          maxLines: 1,
+                        ),
+                      ],
+                    ),
                   ),
-                  ArtistNamesWidget(
-                    artists: meta.artists,
-                    fontSize: 16,
-                    maxLines: 1,
+                  const SizedBox(width: TrackActionsButton.nowPlayingGap),
+                  TrackActionsButton.nowPlaying(
+                    key: ValueKey(trackId),
+                    actions: TrackContextActions(
+                      trackId: trackId,
+                      title: meta.title,
+                      version: meta.version,
+                      artists: meta.artists,
+                      albumId: meta.albumId,
+                      coverUrl: meta.coverUrl,
+                    ),
                   ),
                 ],
               ),
@@ -437,32 +472,14 @@ class _VolumeAndQuality extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showVolume = !Platform.isAndroid;
-    final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
+    if (Platform.isAndroid) return const SizedBox.shrink();
 
     return FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.centerRight,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (showVolume) ...[
-            VolumeScrollRegion(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  VolumeStateIcon(color: onSurfaceVariant),
-                  CommonVolumeSlider(
-                    width: volumeWidth,
-                    activeColor: accentColor,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            const AudioDeviceButton(),
-          ],
-        ],
+      child: PlaybackVolumeControls(
+        sliderWidth: volumeWidth,
+        activeColor: accentColor,
       ),
     );
   }

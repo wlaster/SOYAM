@@ -22,18 +22,7 @@ if (-not $Compiler) {
     }
 }
 if (-not $Compiler -or -not (Test-Path -LiteralPath $Compiler)) { throw 'Inno Setup compiler not found. Specify -Compiler.' }
-if (-not $RuntimeDirectory) {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    if (Test-Path -LiteralPath $vswhere) {
-        $installations = & $vswhere -all -products '*' -property installationPath
-        $RuntimeDirectory = $installations | ForEach-Object {
-            Get-ChildItem -Path (Join-Path $_ 'VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT') -Directory -ErrorAction SilentlyContinue
-        } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-    }
-}
-foreach ($dll in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
-    if (-not $RuntimeDirectory -or -not (Test-Path -LiteralPath (Join-Path $RuntimeDirectory $dll))) { throw "MSVC x64 runtime missing: $dll" }
-}
+$RuntimeDirectory = & (Join-Path $PSScriptRoot 'Find-WindowsRuntime.ps1') -RuntimeDirectory $RuntimeDirectory
 $installer = Join-Path $repoRoot 'dist/soyam-windows-setup.exe'
 & $Compiler "/DAppVersion=$version" "/DReleaseDir=$release" "/DRuntimeDir=$RuntimeDirectory" (Join-Path $repoRoot 'packaging/windows/yayma.iss')
 if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed: $LASTEXITCODE" }

@@ -30,7 +30,7 @@ class LyricsResult {
 }
 
 const lyricsSources = <String, String>{
-  'auto': 'Авто · с синхронизацией',
+  'auto': 'Авто · сначала с синхронизацией',
   'yandex': 'Яндекс Музыка',
   'lrclib': 'LRCLIB',
   'lyricsovh': 'Lyrics.ovh',
@@ -106,7 +106,9 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
     return LyricsResult(
       toLyricItems(result.lines),
       result.providerName,
-      isSynced: result.lines.any((line) => line.startMs >= 0),
+      isSynced: result.lines.any(
+        (line) => line.startMs >= 0 && line.text.trim().isNotEmpty,
+      ),
     );
   });
   _lyricsCache[cacheKey] = created;

@@ -703,7 +703,7 @@ async fn persist_track_metadata(ctx: &AppContext, metadata: &[crate::storage::db
     }
 }
 
-fn metadata_to_dto(
+pub(crate) fn metadata_to_dto(
     m: crate::storage::db::TrackMetadata,
     is_liked: bool,
     is_disliked: bool,

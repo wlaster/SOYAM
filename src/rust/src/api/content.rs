@@ -7,6 +7,7 @@ use crate::app::AppContext;
 use crate::lyrics::{LyricsQuery, ParsedLine, ProviderId, fetch_from_provider, lrc, to_lines_dto};
 use crate::storage::cache::HttpCache;
 use crate::util::flac::extract_native_flac;
+use crate::util::track::CleanId;
 use foldhash::HashMapExt;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
@@ -15,6 +16,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::Mutex;
+use yandex_music::model::info::lyrics::LyricsFormat;
 
 const MAX_CONCURRENT_DOWNLOADS: usize = 3;
 static BULK_DOWNLOAD_QUEUE: OnceLock<Mutex<()>> = OnceLock::new();
@@ -727,30 +729,34 @@ fn warn_provider_timeout(ctx: &AppContext, provider: ProviderId) {
     ));
 }
 
+async fn fetch_yandex_lyrics(
+    ctx: &AppContext,
+    track_id: &str,
+    format: LyricsFormat,
+) -> Option<Vec<ParsedLine>> {
+    let raw = ctx.core.api.fetch_lyrics(track_id.to_string(), format).await.ok()??;
+    let lines = lrc::parse(&raw);
+    lines.iter().any(|line| !line.text.trim().is_empty()).then_some(lines)
+}
+
 async fn fetch_provider(
     ctx: &AppContext,
     provider: ProviderId,
     track_id: &str,
     query: Option<&LyricsQuery>,
+    yandex_format: Option<LyricsFormat>,
 ) -> Option<Vec<ParsedLine>> {
-    if provider == ProviderId::Yandex {
-        use yandex_music::model::info::lyrics::LyricsFormat;
-        for format in [LyricsFormat::LRC, LyricsFormat::TEXT] {
-            if let Ok(Some(raw)) = ctx
-                .core
-                .api
-                .fetch_lyrics(track_id.to_string(), format)
-                .await
-            {
-                let lines = lrc::parse(&raw);
-                if !lines.is_empty() {
-                    return Some(lines);
-                }
-            }
-        }
-        return None;
+    if provider != ProviderId::Yandex {
+        return fetch_from_provider(provider, query?).await;
     }
-    fetch_from_provider(provider, query?).await
+    if let Some(format) = yandex_format {
+        return fetch_yandex_lyrics(ctx, track_id, format).await;
+    }
+    let lrc = fetch_yandex_lyrics(ctx, track_id, LyricsFormat::LRC).await;
+    if lrc.as_deref().is_some_and(has_timed_lyrics) {
+        return lrc;
+    }
+    fetch_yandex_lyrics(ctx, track_id, LyricsFormat::TEXT).await.or(lrc)
 }
 
 async fn fetch_provider_timed(
@@ -758,10 +764,11 @@ async fn fetch_provider_timed(
     provider: ProviderId,
     track_id: &str,
     query: Option<&LyricsQuery>,
+    yandex_format: Option<LyricsFormat>,
 ) -> Option<(ProviderId, Vec<ParsedLine>)> {
     match tokio::time::timeout(
         PROVIDER_TIMEOUT,
-        fetch_provider(ctx, provider, track_id, query),
+        fetch_provider(ctx, provider, track_id, query, yandex_format),
     )
     .await
     {
@@ -787,21 +794,7 @@ fn has_timed_lyrics(lines: &[ParsedLine]) -> bool {
         .any(|line| line.start >= 0.0 && !line.text.trim().is_empty())
 }
 
-/// Timed text always wins over a plain fallback, regardless of response speed.
-async fn race_batch(
-    ctx: &AppContext,
-    track_id: &str,
-    query: Option<&LyricsQuery>,
-    batch: &[ProviderId],
-    fallback: Option<(ProviderId, Vec<ParsedLine>)>,
-) -> Option<(ProviderId, Vec<ParsedLine>)> {
-    let pending: FuturesUnordered<_> = batch
-        .iter()
-        .map(|&provider| fetch_provider_timed(ctx, provider, track_id, query))
-        .collect();
-    select_lyrics_results(pending, fallback).await
-}
-
+/// Timed lyrics win over any plain response from the same batch.
 async fn select_lyrics_results<F>(
     mut pending: FuturesUnordered<F>,
     mut fallback: Option<(ProviderId, Vec<ParsedLine>)>,
@@ -828,7 +821,7 @@ async fn build_query(ctx: &AppContext, track_id: &str) -> Option<LyricsQuery> {
         .signals
         .current_track
         .get()
-        .filter(|track| track.id == track_id)
+        .filter(|track| track.id.to_base_id() == track_id.to_base_id())
     {
         track
     } else {
@@ -872,28 +865,50 @@ pub async fn get_lyrics(
         } else {
             build_query(ctx, &track_id).await
         };
-        return fetch_provider_timed(ctx, provider, &track_id, query.as_ref())
+        return fetch_provider_timed(ctx, provider, &track_id, query.as_ref(), None)
             .await
             .map(|(provider, lines)| to_result(provider, lines));
     }
-    let (query, enabled) = tokio::join!(
-        build_query(ctx, &track_id),
-        resolve_enabled(ctx),
-    );
-    let mut batch = fallback_batch(&enabled);
-    if is_enabled(&enabled, ProviderId::Yandex) {
-        batch.insert(0, ProviderId::Yandex);
+    let enabled = resolve_enabled(ctx).await;
+    let yandex_enabled = is_enabled(&enabled, ProviderId::Yandex);
+    let mut plain = None;
+    if yandex_enabled {
+        let result = fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, None, Some(LyricsFormat::LRC)).await;
+        if let Some((provider, lines)) = result {
+            if has_timed_lyrics(&lines) {
+                return Some(to_result(provider, lines));
+            }
+            plain = Some((provider, lines));
+        }
     }
-    race_batch(ctx, &track_id, query.as_ref(), &batch, None)
-        .await
-        .map(|(provider, lines)| to_result(provider, lines))
-}
 
-fn fallback_batch(enabled: &HashMap<String, bool>) -> Vec<ProviderId> {
-    ProviderId::ALL
-        .into_iter()
-        .filter(|&p| p != ProviderId::Yandex && is_enabled(enabled, p))
-        .collect()
+    let synced_sources = [ProviderId::LrcLib, ProviderId::BetterLyrics, ProviderId::YouLyPlus];
+    let plain_sources = [ProviderId::LyricsOvh, ProviderId::Genius];
+    let needs_query = synced_sources.iter().chain(&plain_sources).any(|&p| is_enabled(&enabled, p));
+    let query = if needs_query { build_query(ctx, &track_id).await } else { None };
+    let pending = synced_sources.into_iter()
+        .filter(|&p| is_enabled(&enabled, p))
+        .map(|p| fetch_provider_timed(ctx, p, &track_id, query.as_ref(), None))
+        .collect();
+    if let Some((provider, lines)) = select_lyrics_results(pending, plain).await {
+        // Hybrid providers already returned usable text. Avoid repeating a
+        // network lookup when there is a result ready to display.
+        return Some(to_result(provider, lines));
+    }
+
+    let mut pending: FuturesUnordered<_> = plain_sources.into_iter()
+        .filter(|&p| is_enabled(&enabled, p))
+        .map(|p| fetch_provider_timed(ctx, p, &track_id, query.as_ref(), None))
+        .collect();
+    if yandex_enabled {
+        pending.push(fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, None, Some(LyricsFormat::TEXT)));
+    }
+    while let Some(result) = pending.next().await {
+        if let Some((provider, lines)) = result {
+            return Some(to_result(provider, lines));
+        }
+    }
+    None
 }
 
 fn to_result(provider: ProviderId, lines: Vec<ParsedLine>) -> LyricsResultDto {
@@ -938,7 +953,6 @@ pub async fn set_lyrics_provider_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
     fn station_titles_are_translated_and_mix_word_is_removed() {
@@ -1021,41 +1035,5 @@ mod tests {
         assert!(!has_timed_lyrics(&lrc::parse("Plain lyrics")));
         assert!(!has_timed_lyrics(&lrc::parse("[00:02.00]")));
         assert!(has_timed_lyrics(&lrc::parse("[00:02.00]Singing")));
-    }
-
-    #[test]
-    fn fallback_defaults_enable_all_sources() {
-        assert_eq!(
-            fallback_batch(&HashMap::new()),
-            vec![
-                ProviderId::LrcLib,
-                ProviderId::LyricsOvh,
-                ProviderId::Genius,
-                ProviderId::BetterLyrics,
-                ProviderId::YouLyPlus
-            ]
-        );
-    }
-
-    #[test]
-    fn fallback_respects_opt_in_and_disable_without_duplicates() {
-        let mut settings = HashMap::new();
-        settings.insert("betterlyrics".into(), true);
-        settings.insert("yandex".into(), false);
-        let batch = fallback_batch(&settings);
-        assert_eq!(
-            batch,
-            vec![
-                ProviderId::LrcLib,
-                ProviderId::LyricsOvh,
-                ProviderId::Genius,
-                ProviderId::BetterLyrics,
-                ProviderId::YouLyPlus
-            ]
-        );
-        assert_eq!(
-            batch.len(),
-            batch.iter().copied().collect::<HashSet<_>>().len()
-        );
     }
 }

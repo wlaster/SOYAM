@@ -447,7 +447,13 @@ class _VolumeScrollScope extends InheritedNotifier<ValueNotifier<double?>> {
 class VolumeStateIcon extends StatelessWidget {
   final Color? color;
   final double size;
-  const VolumeStateIcon({super.key, this.color, this.size = 18});
+  final bool compact;
+  const VolumeStateIcon({
+    super.key,
+    this.color,
+    this.size = 18,
+    this.compact = true,
+  });
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
@@ -455,16 +461,20 @@ class VolumeStateIcon extends StatelessWidget {
       return IconButton(
         onPressed: PlaybackController.toggleMute,
         tooltip: volume <= 0 ? 'Включить звук' : 'Выключить звук',
-        padding: EdgeInsets.zero,
-        constraints: BoxConstraints.tightFor(width: size + 8, height: size + 8),
-        style: const ButtonStyle(
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(8)),
-            ),
-          ),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
+        padding: compact ? EdgeInsets.zero : null,
+        constraints: compact
+            ? BoxConstraints.tightFor(width: size + 8, height: size + 8)
+            : null,
+        style: compact
+            ? const ButtonStyle(
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(8)),
+                  ),
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )
+            : null,
         icon: Icon(
           volume <= 0
               ? Icons.volume_off_rounded
@@ -601,6 +611,46 @@ class _CommonVolumeSliderState extends State<CommonVolumeSlider> {
   }
 }
 
+class PlaybackVolumeControls extends StatelessWidget {
+  final double sliderWidth;
+  final Color activeColor;
+
+  const PlaybackVolumeControls({
+    required this.sliderWidth,
+    required this.activeColor,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const gap = SizedBox(width: 8);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        VolumeScrollRegion(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Material(
+                color: Colors.transparent,
+                child: VolumeStateIcon(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  size: 24,
+                  compact: false,
+                ),
+              ),
+              gap,
+              CommonVolumeSlider(width: sliderWidth, activeColor: activeColor),
+            ],
+          ),
+        ),
+        gap,
+        const AudioDeviceButton(),
+      ],
+    );
+  }
+}
+
 class AudioDeviceButton extends StatefulWidget {
   final double iconSize;
   const AudioDeviceButton({super.key, this.iconSize = 18});
@@ -654,7 +704,10 @@ class _AudioDeviceButtonState extends State<AudioDeviceButton> {
         ];
 
         return AppContextMenu<String>(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
+          hoverColor: Theme.of(
+            context,
+          ).colorScheme.onSurface.withValues(alpha: 0.08),
           onOpen: () {
             if (!_devicesLoaded) {
               unawaited(_loadDevices());
@@ -835,12 +888,13 @@ class _CommonProgressSliderState extends State<CommonProgressSlider> {
   }
 
   void _onDragUpdate(double val) {
+    // Keyboard adjustments can report a value without onChangeStart.
+    _dragTrackId ??= currentTrackIdSignal.peek();
     setState(() => _dragValue = val);
   }
 
   void _onDragEnd(double val) {
     _isDragging = false;
-    _dragTrackId = currentTrackIdSignal.peek();
     // M3ESlider reports widget.value here, which can be one frame stale: a
     // fast press+release can complete within a single frame, so no rebuild
     // happens between onTapDown and onTapUp and widget.value is still the
@@ -849,22 +903,20 @@ class _CommonProgressSliderState extends State<CommonProgressSlider> {
     // tapped value and it is held in _dragValue, so prefer our own state;
     // never overwrite it with val.
     final commitValue = _dragValue ?? val;
-    // M3ESlider emits onChangeEnd not only on release. When a press loses
-    // the gesture arena to a drag (the user starts moving without having
-    // released), flutter resolves the arena in favor of the drag by
-    // rejecting the tap first (GestureArenaManager._resolveInFavorOf), so
-    // M3ESlider's onTapCancel path commits onChangeEnd mid-gesture while
-    // the finger is still down. Defer the actual seek by one event-loop
-    // turn: if the drag took over, onChangeStart arrives within the same
-    // dispatch, _onDragStart flips _isDragging back and cancels this
-    // timer — nothing is seeked mid-drag. On a real release no further
-    // callbacks fire and the seek proceeds as usual.
+    // The slider can report onChangeEnd when a drag cancels a tap.
+    // Wait for the drag to take over and coalesce rapid clicks.
     _confirmTimer?.cancel();
-    _confirmTimer = Timer(Duration.zero, () => _commitSeek(commitValue));
+    _confirmTimer = Timer(const Duration(milliseconds: 100), () {
+      _commitSeek(commitValue);
+    });
   }
 
   void _commitSeek(double val) {
-    if (!mounted || _isDragging) return; // gesture kept running — preview only
+    if (!mounted || _isDragging) return;
+    if (_dragTrackId == null || _dragTrackId != currentTrackIdSignal.peek()) {
+      _clearDrag();
+      return;
+    }
     // Fallback: don't stick forever if the seek never completes at all
     // (e.g. a hung backend). The hold is normally dropped right after the
     // seek call below returns: on success the new position has been
@@ -893,7 +945,10 @@ class _CommonProgressSliderState extends State<CommonProgressSlider> {
           // (the track changed after the drag ended) is stale — drop it so
           // the live position of the new track takes over.
           if (_dragValue != null && !_isDragging && trackId != _dragTrackId) {
-            WidgetsBinding.instance.addPostFrameCallback((_) => _clearDrag());
+            final staleTrackId = _dragTrackId;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (_dragTrackId == staleTrackId) _clearDrag();
+            });
           }
           // Guard against a zero/unknown duration (e.g. streams). The
           // non-compact branch used to pass a raw 0 max while the compact

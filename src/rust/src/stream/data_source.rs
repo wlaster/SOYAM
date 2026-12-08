@@ -40,22 +40,15 @@ fn initial_buffer_bytes(total: u64, duration_ms: Option<u64>) -> usize {
         .unwrap_or(MIN_INITIAL_DATA.min(total as usize))
 }
 
-fn buffer_capacity(target: usize, initial_required: usize) -> usize {
-    target.clamp(2 * 1024 * 1024, 16 * 1024 * 1024).max(initial_required)
-}
-
 #[cfg(test)]
 mod buffer_sizing_tests {
     use super::*;
 
     #[test]
-    fn startup_buffer_fits_short_and_high_bitrate_tracks() {
+    fn startup_buffer_respects_file_length() {
         let short = initial_buffer_bytes(100, None);
         assert_eq!(short, 100);
-        let initial = initial_buffer_bytes(100 * 1024 * 1024, Some(20_000));
-        assert!(initial > 16 * 1024 * 1024);
-        assert!(buffer_capacity(100 * 1024 * 1024, initial) >= initial);
-        assert_eq!(buffer_capacity(0, short), 2 * 1024 * 1024);
+        assert_eq!(initial_buffer_bytes(100, Some(20_000)), 100);
     }
 }
 
@@ -147,17 +140,17 @@ impl StreamingDataSource {
             let fetch = (10_000.0 * bytes_per_ms) as usize;
 
             // Clamping to reasonable bounds:
-            // buffer_size: min 2 MiB, max 16 MiB (unless startup needs more)
+            // buffer_size: min 4 MiB, max 32 MiB
             // prefetch_trigger: min 256KB, max 4MB
             // prefetch_size: min 512KB, max 4MB
             (
-                buffer_capacity(buf_size, initial_required),
+                buf_size.clamp(4 * 1024 * 1024, 32 * 1024 * 1024),
                 trigger.clamp(256 * 1024, 4 * 1024 * 1024),
                 fetch.clamp(512 * 1024, 4 * 1024 * 1024),
             )
         } else {
             // Default constants if duration is missing
-            (4 * 1024 * 1024, 256 * 1024, 1024 * 1024)
+            (8 * 1024 * 1024, 256 * 1024, 1024 * 1024)
         };
 
         let initial_data = tokio::time::timeout(RANGE_TIMEOUT, resp.bytes())

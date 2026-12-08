@@ -10,6 +10,8 @@ import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
 import 'package:yayma/src/features/core/views/widgets/quality_selector.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
+import 'package:yayma/src/features/core/views/widgets/track_actions_button.dart';
+import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -243,100 +245,132 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
         // No subscription while the tab is hidden.
         final meta = visibleSignal(context, trackMetadataSignal);
 
-        return Column(
-          crossAxisAlignment: widget.isNarrow
-              ? CrossAxisAlignment.start
-              : CrossAxisAlignment.center,
-          children: [
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: widget.maxWidth),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: widget.isNarrow
-                    ? MainAxisAlignment.start
-                    : MainAxisAlignment.center,
-                children: [
-                  if (meta.isExplicit && !widget.isNarrow)
-                    const ExcludeSemantics(
-                      child: Opacity(opacity: 0, child: ExplicitTrackBadge()),
-                    ),
-                  Flexible(
-                    flex: 3,
-                    child: MouseRegion(
-                      onEnter: (_) => _isTitleHovered.value = true,
-                      onExit: (_) => _isTitleHovered.value = false,
-                      cursor: meta.albumId != null
-                          ? SystemMouseCursors.click
-                          : SystemMouseCursors.basic,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _isTitleHovered,
-                        builder: (context, hovered, _) {
-                          return GestureDetector(
-                            onTap: () {
-                              if (meta.albumId != null) {
-                                navigateTo(AppSection.album, meta.albumId);
-                              }
-                            },
-                            child: Tooltip(
-                              message: meta.title,
-                              waitDuration: const Duration(milliseconds: 500),
-                              child: Text(
-                                meta.title,
-                                style:
-                                    trackTitleStyle(
-                                      context,
-                                      weight: FontWeight.w900,
-                                      decoration:
-                                          hovered && meta.albumId != null
-                                          ? TextDecoration.underline
-                                          : null,
-                                    ).copyWith(
-                                      fontSize: widget.small
-                                          ? (widget.isNarrow ? 12 : 16)
-                                          : (widget.isNarrow ? 14 : 22),
+        final trackId = meta.id;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: widget.maxWidth),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (trackId != null && !widget.isNarrow)
+                const SizedBox(
+                  width:
+                      TrackActionsButton.nowPlayingSize +
+                      TrackActionsButton.nowPlayingGap,
+                ),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: widget.isNarrow
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: widget.isNarrow
+                          ? MainAxisAlignment.start
+                          : MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          flex: 3,
+                          child: TrackTitleWithBadge(
+                            isExplicit: meta.isExplicit,
+                            title: MouseRegion(
+                              onEnter: (_) => _isTitleHovered.value = true,
+                              onExit: (_) => _isTitleHovered.value = false,
+                              cursor: meta.albumId != null
+                                  ? SystemMouseCursors.click
+                                  : SystemMouseCursors.basic,
+                              child: ValueListenableBuilder<bool>(
+                                valueListenable: _isTitleHovered,
+                                builder: (context, hovered, _) {
+                                  return GestureDetector(
+                                    onTap: () {
+                                      if (meta.albumId != null) {
+                                        navigateTo(
+                                          AppSection.album,
+                                          meta.albumId,
+                                        );
+                                      }
+                                    },
+                                    child: Tooltip(
+                                      message: meta.title,
+                                      waitDuration: const Duration(
+                                        milliseconds: 500,
+                                      ),
+                                      child: Text(
+                                        meta.title,
+                                        style:
+                                            trackTitleStyle(
+                                              context,
+                                              weight: FontWeight.w900,
+                                              decoration:
+                                                  hovered &&
+                                                      meta.albumId != null
+                                                  ? TextDecoration.underline
+                                                  : null,
+                                            ).copyWith(
+                                              fontSize: widget.small
+                                                  ? (widget.isNarrow ? 12 : 16)
+                                                  : (widget.isNarrow ? 14 : 22),
+                                            ),
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                maxLines: 1,
-                                softWrap: false,
-                                overflow: TextOverflow.ellipsis,
+                                  );
+                                },
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                  if (meta.isExplicit) const ExplicitTrackBadge(),
-                  if (meta.version != null)
-                    Flexible(
-                      child: Tooltip(
-                        message: meta.version,
-                        waitDuration: const Duration(milliseconds: 500),
-                        child: TrackVersionWidget(
-                          version: meta.version,
-                          fontSize: widget.small
-                              ? (widget.isNarrow ? 12 : 16)
-                              : (widget.isNarrow ? 14 : 20),
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onSurface.withValues(alpha: 0.3),
-                          padding: const EdgeInsets.only(left: 12),
+                          ),
                         ),
-                      ),
+                        if (meta.version != null)
+                          Flexible(
+                            child: Tooltip(
+                              message: meta.version,
+                              waitDuration: const Duration(milliseconds: 500),
+                              child: TrackVersionWidget(
+                                version: meta.version,
+                                fontSize: widget.small
+                                    ? (widget.isNarrow ? 12 : 16)
+                                    : (widget.isNarrow ? 14 : 20),
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurface.withValues(alpha: 0.3),
+                                padding: const EdgeInsets.only(left: 12),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
+                    const SizedBox(height: 8),
+                    ArtistNamesWidget(
+                      artists: meta.artists,
+                      fontSize: widget.small
+                          ? (widget.isNarrow ? 12 : 16)
+                          : (widget.isNarrow ? 14 : 22),
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            ArtistNamesWidget(
-              artists: meta.artists,
-              fontSize: widget.small
-                  ? (widget.isNarrow ? 12 : 16)
-                  : (widget.isNarrow ? 14 : 22),
-              color: Theme.of(
-                context,
-              ).colorScheme.onSurface.withValues(alpha: 0.6),
-            ),
-          ],
+              if (trackId != null) ...[
+                const SizedBox(width: TrackActionsButton.nowPlayingGap),
+                TrackActionsButton.nowPlaying(
+                  key: ValueKey(trackId),
+                  actions: TrackContextActions(
+                    trackId: trackId,
+                    title: meta.title,
+                    version: meta.version,
+                    artists: meta.artists,
+                    albumId: meta.albumId,
+                    coverUrl: meta.coverUrl,
+                  ),
+                ),
+              ],
+            ],
+          ),
         );
       },
     );
@@ -608,25 +642,9 @@ class _HomeMainControls extends StatelessWidget {
             ),
             if (!Platform.isAndroid) ...[
               SizedBox(height: small ? 20 : 32),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  VolumeScrollRegion(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        VolumeStateIcon(color: onSurfaceVariant),
-                        const SizedBox(width: 12),
-                        CommonVolumeSlider(
-                          width: small ? 180 : 240,
-                          activeColor: accentColor,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const AudioDeviceButton(),
-                ],
+              PlaybackVolumeControls(
+                sliderWidth: small ? 180 : 240,
+                activeColor: accentColor,
               ),
             ],
           ],
