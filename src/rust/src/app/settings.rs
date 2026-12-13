@@ -23,8 +23,6 @@ pub async fn load_persisted_settings(ctx: &AppContext) {
         // volume from an old ducking bug — on Android there's no in-app slider to
         // recover. Force the in-app volume to 100% on every launch and heal the
         // stored value, then delete the cfg block once the bad value is flushed.
-        let mut db = ctx.core.db.lock().await;
-        let _ = db.save_setting("volume", &100u8).await;
         let _ = ctx.audio.tx.send(AudioMessage::SetVolume(100)).await;
     }
 

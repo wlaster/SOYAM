@@ -77,11 +77,6 @@ pub async fn seek(ctx: &AppContext, position_ms: u32) {
 
 pub async fn set_volume(ctx: &AppContext, volume: u8) {
     let _ = ctx.audio.tx.send(AudioMessage::SetVolume(volume)).await;
-    let db = ctx.core.db.clone();
-    tokio::spawn(async move {
-        let mut db = db.lock().await;
-        let _ = db.save_setting("volume", &volume).await;
-    });
 }
 
 /// Sets a non-persistent multiplier for temporary platform audio-focus

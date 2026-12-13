@@ -704,7 +704,7 @@ class _HotkeyMasterRow extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   enabled
-                      ? 'Все включённые сочетания активны в системе'
+                      ? 'Включённые сочетания работают и в фоне'
                       : 'Все системные сочетания временно отключены',
                   style: TextStyle(
                     color: cs.onSurfaceVariant,

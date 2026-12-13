@@ -5,10 +5,10 @@ use crate::audio::progress::TrackProgress;
 use crate::audio::stream_manager::StreamManager;
 use crate::http::ApiService;
 use crate::util::reactive::Signal;
-use crate::util::track::extract_ids;
+use crate::util::track::{CleanId, extract_ids};
 use im::Vector;
 use parking_lot::Mutex;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use tracing::error;
 
@@ -255,6 +255,8 @@ pub struct QueueManager {
     fetch: FetchState,
 
     wave_buffer: VecDeque<Track>,
+    // Tracks already played in this wave, including those ahead after going back.
+    wave_played: HashSet<String>,
     wave_feedbacks: Vec<WaveTrackEvent>,
     wave_feedback_sent: bool,
     history_save: Option<tokio::sync::watch::Sender<HistoryState>>,
@@ -284,6 +286,7 @@ impl QueueManager {
             shuffle: ShuffleState::inactive(),
             fetch: FetchState::new(),
             wave_buffer: VecDeque::new(),
+            wave_played: HashSet::new(),
             wave_feedbacks: Vec::new(),
             wave_feedback_sent: false,
             history_save: None,
@@ -345,6 +348,9 @@ impl QueueManager {
     }
 
     pub(super) fn record_history(&mut self, track: &Track, skipped: bool) {
+        if self.in_wave() && !skipped {
+            self.wave_played.insert(track.id.clone());
+        }
         let mut history = self.signals.inner.history.get();
         history.record_track(track, skipped);
         if let Some(tx) = &self.history_save {
@@ -357,37 +363,38 @@ impl QueueManager {
         self.library = Some(library);
     }
 
-    async fn filter_wave_tracks(&self, tracks: Vector<Track>, keep_current: bool) -> Vector<Track> {
-        self.filter_wave_tracks_inner(tracks, keep_current, true).await
-    }
-
-    async fn filter_wave_tracks_inner(&self, tracks: Vector<Track>, keep_current: bool, exclude_recent: bool) -> Vector<Track> {
-        use crate::util::track::CleanId;
-        let current = if keep_current { self.signals.inner.current_track_id.get() } else { None };
+    async fn filter_wave_tracks(
+        &self,
+        tracks: Vector<Track>,
+        exclude_recent: bool,
+        keep: impl Fn(&Track) -> bool,
+    ) -> Vector<Track> {
         let history = self.signals.inner.history.get();
-        let blocked: std::collections::HashSet<_> = if exclude_recent {
+        let blocked: HashSet<_> = if exclude_recent {
             history.blocked_ids().collect()
         } else {
-            std::collections::HashSet::new()
+            HashSet::new()
         };
-        let tracks: Vector<Track> = tracks.into_iter().filter(|track| {
-            let id = track.id.to_base_id();
-            current.as_deref().is_some_and(|current_id| current_id.to_base_id() == id)
-                || !blocked.contains(id)
-        }).collect();
+        let tracks = tracks.into_iter()
+            .filter(|track| keep(track) || !blocked.contains(track.id.to_base_id()))
+            .collect();
         let Some(library) = &self.library else { return tracks; };
         let library = library.read().await;
         let seeds = self.signals.wave_seeds();
-        filter_wave_likes(tracks, &library.liked, &seeds, current.as_deref())
+        filter_wave_likes(tracks, &library.liked, &seeds, keep)
     }
 
     async fn prune_wave_likes(&mut self) {
         if !self.in_wave() { return; }
         let mut queue = self.signals.queue();
         let future = queue.split_off((self.signals.index() + 1).min(queue.len()));
-        queue.extend(self.filter_wave_tracks(future, false).await);
+        // Going back puts already-played tracks ahead of the cursor again.
+        // Keep them in order even though they now appear in listening history.
+        queue.extend(self.filter_wave_tracks(future, true, |track| {
+            self.wave_played.contains(&track.id)
+        }).await);
         let buffer: Vector<Track> = self.wave_buffer.drain(..).collect();
-        self.wave_buffer = self.filter_wave_tracks(buffer, false).await.into_iter().collect();
+        self.wave_buffer = self.filter_wave_tracks(buffer, true, |_| false).await.into_iter().collect();
         while queue.len().saturating_sub(self.signals.index() + 1) < WAVE_VISIBLE_TRACKS {
             let Some(track) = self.wave_buffer.pop_front() else { break; };
             queue.push_back(track);
@@ -421,7 +428,10 @@ impl QueueManager {
     ) -> Option<Track> {
         let fallback_tracks = if matches!(&context, PlaybackContext::Wave(_)) { tracks.clone() } else { Vector::new() };
         let tracks = if matches!(&context, PlaybackContext::Wave(_)) {
-            self.filter_wave_tracks(tracks, keep_current).await
+            let current = keep_current.then(|| self.signals.inner.current_track_id.get()).flatten();
+            self.filter_wave_tracks(tracks, true, |track| {
+                current.as_deref().is_some_and(|id| id.to_base_id() == track.id.to_base_id())
+            }).await
         } else { tracks };
         let keep_shuffle = self.signals.is_shuffled()
             && !matches!(&context, PlaybackContext::Wave(_));
@@ -432,6 +442,7 @@ impl QueueManager {
 
         *self.playback_context.lock() = context;
         self.shuffle.reset();
+        self.wave_played.clear();
         self.wave_buffer.clear();
         self.wave_feedbacks.clear();
         self.wave_feedback_sent = false;
@@ -549,6 +560,7 @@ impl QueueManager {
         queue.push_back(current.clone());
         queue.extend(tracks.into_iter().filter(|t| t.id.to_base_id() != current.id.to_base_id()));
         self.load_inner(context, queue, 0, true).await;
+        self.wave_played.insert(current.id);
         // The seed is already playing and was not started by this radio session.
         self.wave_feedback_sent = true;
     }
@@ -580,7 +592,7 @@ impl QueueManager {
 
             let additional = if let Some(library) = library {
                 let library = library.read().await;
-                filter_wave_likes(additional, &library.liked, &[], None)
+                filter_wave_likes(additional, &library.liked, &[], |_| false)
             } else { additional };
             handles.apply(additional, session);
         });
@@ -716,7 +728,11 @@ impl QueueManager {
                 ));
                 self.wave_feedback_sent = true;
             }
-            self.wave_buffer.clear();
+            let replaying = self.signals.queue().get(self.signals.index() + 1)
+                .is_some_and(|track| self.wave_played.contains(&track.id));
+            if !replaying {
+                self.wave_buffer.clear();
+            }
             if !self.fetch.is_fetching() {
                 self.trigger_fetch();
             }
@@ -757,7 +773,8 @@ impl QueueManager {
         self.wave_buffer.clear();
         let current_index = self.signals.index();
         let mut queue = self.signals.queue();
-        queue.truncate(current_index + 1);
+        let replay = queue.split_off((current_index + 1).min(queue.len()));
+        queue.extend(replay.into_iter().filter(|track| self.wave_played.contains(&track.id)));
         self.signals.set_queue(queue);
 
         if !self.fetch.is_fetching() {
@@ -861,6 +878,7 @@ impl QueueManager {
         self.signals.inner.set_stream_info(None);
 
         self.shuffle.reset();
+        self.wave_played.clear();
         self.wave_buffer.clear();
         self.wave_feedbacks.clear();
         self.wave_feedback_sent = false;
@@ -1025,7 +1043,7 @@ impl QueueManager {
 
     async fn wave_append_inner(&mut self, tracks: Vec<Track>, exclude_recent: bool) {
         let tracks: Vec<Track> = if self.in_wave() {
-            self.filter_wave_tracks_inner(tracks.into_iter().collect(), false, exclude_recent).await.into_iter().collect()
+            self.filter_wave_tracks(tracks.into_iter().collect(), exclude_recent, |_| false).await.into_iter().collect()
         } else { tracks };
         if self.in_wave() {
             let mut known_ids: std::collections::HashSet<String> =
@@ -1126,13 +1144,12 @@ fn filter_wave_likes(
     tracks: Vector<Track>,
     liked: &crate::audio::liked::LikedCache,
     seeds: &[String],
-    current: Option<&str>,
+    keep: impl Fn(&Track) -> bool,
 ) -> Vector<Track> {
-    use crate::util::track::CleanId;
     let include_likes = seeds.iter().any(|seed| seed == "personal:collection");
     tracks.into_iter().filter(|track| {
         !liked.is_disliked(&track.id) && (include_likes ||
-            current.is_some_and(|id| id.to_base_id() == track.id.to_base_id()) || !liked.is_liked(&track.id))
+            keep(track) || !liked.is_liked(&track.id))
     }).collect()
 }
 
@@ -1183,11 +1200,11 @@ mod tests {
         liked.set_dislike_status("blocked:album", true);
         let tracks: Vector<Track> = ["blocked:other", "allowed"].into_iter().map(test_track).collect();
         for seeds in [vec![], vec!["personal:collection".into()]] {
-            let filtered = filter_wave_likes(tracks.clone(), &liked, &seeds, Some("blocked"));
+            let filtered = filter_wave_likes(tracks.clone(), &liked, &seeds, |track| track.id.to_base_id() == "blocked");
             assert_eq!(filtered.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["allowed"]);
         }
         liked.set_dislike_status("blocked", false);
-        assert_eq!(filter_wave_likes(tracks, &liked, &[], Some("blocked")).len(), 2);
+        assert_eq!(filter_wave_likes(tracks, &liked, &[], |track| track.id.to_base_id() == "blocked").len(), 2);
     }
 
     #[test]
@@ -1200,12 +1217,12 @@ mod tests {
         let tracks: Vector<Track> = ["liked", "liked:other", "new", "playlist-only"]
             .into_iter().map(test_track).collect();
         for station in ["user:onyourwave", "track:42", "artist:42", "mood:energetic", "personal:hits"] {
-            let filtered = filter_wave_likes(tracks.clone(), &liked, &[station.into()], None);
+            let filtered = filter_wave_likes(tracks.clone(), &liked, &[station.into()], |_| false);
             assert_eq!(filtered.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new", "playlist-only"]);
         }
         assert_eq!(filter_wave_likes(tracks.clone(), &liked,
-            &["mood:energetic".into(), "personal:collection".into()], None).len(), 4);
-        assert_eq!(filter_wave_likes(tracks, &liked, &[], Some("liked:seed")).len(), 4);
+            &["mood:energetic".into(), "personal:collection".into()], |_| false).len(), 4);
+        assert_eq!(filter_wave_likes(tracks, &liked, &[], |track| track.id.to_base_id() == "liked").len(), 4);
     }
 
     #[tokio::test]
@@ -1231,6 +1248,33 @@ mod tests {
         q.load(PlaybackContext::Standalone, standalone(3), 1).await;
         assert_eq!(q.signals.queue().len(), 3);
         assert_eq!(q.signals.index(), 1);
+    }
+
+    #[tokio::test]
+    async fn wave_back_and_forward_replays_tracks_in_order() {
+        let mut q = manager().await;
+        // A track from another playback context remains subject to history filtering.
+        q.record_history(&test_track("t3"), false);
+        *q.playback_context.lock() = PlaybackContext::Wave(
+            serde_json::from_value(serde_json::json!({
+                "batchId": "new", "pumpkin": false, "radioSessionId": "radio",
+                "sequence": [], "terminated": false
+            })).unwrap(),
+        );
+        q.signals.set_queue(standalone(5));
+        q.record_history(&test_track("t0"), false);
+        for id in ["t1", "t2"] {
+            let track = q.get_next_track().await.unwrap();
+            assert_eq!(track.id, id);
+            q.record_history(&track, false);
+        }
+
+        assert_eq!(q.get_previous_track().unwrap().id, "t1");
+        assert_eq!(q.get_previous_track().unwrap().id, "t0");
+        q.poll_fetch().await;
+        assert_eq!(q.skip_wave_track().await.unwrap().id, "t1");
+        assert_eq!(q.get_next_track().await.unwrap().id, "t2");
+        assert_eq!(q.get_next_track().await.unwrap().id, "t4");
     }
 
     #[tokio::test]
@@ -1425,9 +1469,9 @@ mod tests {
         q.set_library(library);
         q.record_history(&test_track("recent:1"), false);
         let tracks: Vector<Track> = ["recent:2", "blocked", "fresh"].into_iter().map(test_track).collect();
-        let filtered = q.filter_wave_tracks(tracks.clone(), false).await;
+        let filtered = q.filter_wave_tracks(tracks.clone(), true, |_| false).await;
         assert_eq!(filtered.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["fresh"]);
-        let fallback = q.filter_wave_tracks_inner(tracks, false, false).await;
+        let fallback = q.filter_wave_tracks(tracks, false, |_| false).await;
         assert_eq!(fallback.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["recent:2", "fresh"]);
     }
 

@@ -72,30 +72,23 @@ pub async fn set_hotkey_binding(
         return reject(None, true);
     };
 
+    let binding = HotkeyBinding {
+        action: action_id.name().to_string(),
+        enabled: true,
+        key,
+        ctrl,
+        alt,
+        shift,
+        meta,
+    };
     let mut settings = hotkeys::settings_snapshot();
     if let Some(conflict) = settings.bindings.iter().find(|b| {
-        b.action != action
-            && b.key == key
-            && b.ctrl == ctrl
-            && b.alt == alt
-            && b.shift == shift
-            && b.meta == meta
+        b.action != action && b.same_combo(&binding)
     }) {
         return reject(Some(conflict.action.clone()), false);
     }
 
-    replace_binding(
-        &mut settings,
-        HotkeyBinding {
-            action: action_id.name().to_string(),
-            enabled: true,
-            key,
-            ctrl,
-            alt,
-            shift,
-            meta,
-        },
-    );
+    replace_binding(&mut settings, binding);
     hotkeys::apply_settings(ctx, settings).await;
     HotkeyUpdateResultDto {
         settings: Some(to_dto(&hotkeys::settings_snapshot())),
@@ -110,8 +103,13 @@ pub async fn set_hotkey_binding_enabled(
     enabled: bool,
 ) -> HotkeySettingsDto {
     let mut settings = hotkeys::settings_snapshot();
-    if let Some(binding) = settings.bindings.iter_mut().find(|b| b.action == action) {
-        binding.enabled = enabled;
+    if let Some(index) = settings.bindings.iter().position(|b| b.action == action) {
+        if enabled && settings.bindings.iter().any(|b| {
+            b.enabled && b.action != action && b.same_combo(&settings.bindings[index])
+        }) {
+            return to_dto(&settings);
+        }
+        settings.bindings[index].enabled = enabled;
     }
     hotkeys::apply_settings(ctx, settings).await;
     to_dto(&hotkeys::settings_snapshot())

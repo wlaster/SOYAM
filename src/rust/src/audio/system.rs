@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(not(any(target_os = "android")))]
 use tokio::sync::Mutex;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{RwLock, mpsc, watch};
 use yandex_music::model::track::Track;
 
 #[path = "system_loading.rs"]
@@ -78,6 +78,7 @@ pub struct AudioSystem {
     signals: AudioSignals,
     tx: mpsc::Sender<AudioMessage>,
     db: Arc<tokio::sync::Mutex<crate::db::AppDatabase>>,
+    volume_save: watch::Sender<u8>,
     context_generation: Arc<AtomicU64>,
     #[cfg(not(any(target_os = "android")))]
     smtc_guards: Vec<AbortOnDrop>,
@@ -170,6 +171,17 @@ impl AudioSystem {
 
         let effect_handles = controller.get_effect_handles();
 
+        let (volume_save, mut volume_updates) = watch::channel(signals.volume.get());
+        let volume_db = db.clone();
+        tokio::spawn(async move {
+            while volume_updates.changed().await.is_ok() {
+                let volume = *volume_updates.borrow_and_update();
+                if let Err(error) = volume_db.lock().await.save_setting("volume", &volume).await {
+                    tracing::warn!(?error, "volume_save_failed");
+                }
+            }
+        });
+
         let system = Self {
             controller,
             queue,
@@ -179,6 +191,7 @@ impl AudioSystem {
             signals: signals.clone(),
             tx: tx.clone(),
             db,
+            volume_save,
             context_generation: Arc::new(AtomicU64::new(0)),
             #[cfg(not(any(target_os = "android")))]
             smtc_guards: Vec::new(),
@@ -568,7 +581,18 @@ impl AudioSystem {
                 self.on_track_ended().await;
             }
             AudioMessage::Seek(dur) => self.controller.seek(dur).await,
-            AudioMessage::SetVolume(vol) => self.controller.set_volume(vol as f32 / 100.0),
+            AudioMessage::SetVolume(volume) => self.set_volume(volume.min(100)),
+            AudioMessage::AdjustVolume(delta) => {
+                let volume = if self.signals.is_muted.get() {
+                    0
+                } else {
+                    self.signals.volume.get()
+                };
+                let target = volume.saturating_add_signed(delta).min(100);
+                if target != volume {
+                    self.set_volume(target);
+                }
+            }
             AudioMessage::SetTransientVolumeGain(gain) => {
                 self.controller.set_transient_volume_gain(gain)
             }
@@ -820,6 +844,11 @@ impl AudioSystem {
                 self.reload_track().await;
             }
         }
+    }
+
+    fn set_volume(&self, volume: u8) {
+        self.controller.set_volume(f32::from(volume) / 100.0);
+        self.volume_save.send_replace(volume);
     }
 
     async fn on_track_ended(&mut self) {

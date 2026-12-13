@@ -19,6 +19,8 @@ enum GlobalHotkeyAction {
   nextTrack,
   seekBackward,
   seekForward,
+  volumeUp,
+  volumeDown,
   likeTrack,
   dislikeTrack;
 
@@ -28,6 +30,8 @@ enum GlobalHotkeyAction {
     GlobalHotkeyAction.nextTrack => 'Следующий трек',
     GlobalHotkeyAction.seekBackward => 'Перемотка назад на 5 секунд',
     GlobalHotkeyAction.seekForward => 'Перемотка вперёд на 5 секунд',
+    GlobalHotkeyAction.volumeUp => 'Повысить громкость',
+    GlobalHotkeyAction.volumeDown => 'Понизить громкость',
     GlobalHotkeyAction.likeTrack => 'Лайк текущего трека',
     GlobalHotkeyAction.dislikeTrack => 'Дизлайк текущего трека',
   };

@@ -45,6 +45,8 @@ pub enum HotkeyAction {
     NextTrack,
     SeekBackward,
     SeekForward,
+    VolumeUp,
+    VolumeDown,
     LikeTrack,
     DislikeTrack,
 }
@@ -57,6 +59,8 @@ impl HotkeyAction {
             "nextTrack" => Self::NextTrack,
             "seekBackward" => Self::SeekBackward,
             "seekForward" => Self::SeekForward,
+            "volumeUp" => Self::VolumeUp,
+            "volumeDown" => Self::VolumeDown,
             "likeTrack" => Self::LikeTrack,
             "dislikeTrack" => Self::DislikeTrack,
             _ => return None,
@@ -70,6 +74,8 @@ impl HotkeyAction {
             Self::NextTrack => "nextTrack",
             Self::SeekBackward => "seekBackward",
             Self::SeekForward => "seekForward",
+            Self::VolumeUp => "volumeUp",
+            Self::VolumeDown => "volumeDown",
             Self::LikeTrack => "likeTrack",
             Self::DislikeTrack => "dislikeTrack",
         }
@@ -88,6 +94,16 @@ pub struct HotkeyBinding {
     pub alt: bool,
     pub shift: bool,
     pub meta: bool,
+}
+
+impl HotkeyBinding {
+    pub(crate) fn same_combo(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.ctrl == other.ctrl
+            && self.alt == other.alt
+            && self.shift == other.shift
+            && self.meta == other.meta
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -115,6 +131,8 @@ fn default_settings() -> HotkeySettings {
             binding("nextTrack", "ArrowRight", false),
             binding("seekBackward", "ArrowLeft", true),
             binding("seekForward", "ArrowRight", true),
+            binding("volumeUp", "ArrowUp", false),
+            binding("volumeDown", "ArrowDown", false),
             binding("likeTrack", "KeyL", false),
             binding("dislikeTrack", "KeyD", false),
         ],
@@ -126,9 +144,14 @@ fn default_settings() -> HotkeySettings {
 /// so an outdated database can never hide or lose bindings.
 fn merge_with_defaults(mut persisted: HotkeySettings) -> HotkeySettings {
     let defaults = default_settings();
+    persisted.bindings.retain(|b| HotkeyAction::from_name(&b.action).is_some());
     for def in &defaults.bindings {
         if !persisted.bindings.iter().any(|b| b.action == def.action) {
-            persisted.bindings.push(def.clone());
+            let mut binding = def.clone();
+            if persisted.bindings.iter().any(|b| b.same_combo(def)) {
+                binding.enabled = false;
+            }
+            persisted.bindings.push(binding);
         }
     }
     let order: Vec<&str> = defaults
@@ -136,9 +159,6 @@ fn merge_with_defaults(mut persisted: HotkeySettings) -> HotkeySettings {
         .iter()
         .map(|b| b.action.as_str())
         .collect();
-    persisted
-        .bindings
-        .retain(|b| HotkeyAction::from_name(&b.action).is_some());
     persisted.bindings.sort_by_key(|b| {
         order
             .iter()
@@ -324,6 +344,12 @@ fn to_hotkey(binding: &HotkeyBinding) -> Option<HotKey> {
 #[cfg(not(target_os = "android"))]
 fn apply_current() {
     let settings = SETTINGS.read().clone();
+    if !settings.enabled {
+        REGISTERED.write().clear();
+        send_apply(Vec::new());
+        return;
+    }
+
     let registered: Vec<(u32, HotkeyAction)> = settings
         .bindings
         .iter()
@@ -334,14 +360,7 @@ fn apply_current() {
             Some((hotkey.id(), action))
         })
         .collect();
-    *REGISTERED.write() = registered.clone();
-
-    if !settings.enabled {
-        // Still send an empty apply so previously registered hotkeys are
-        // unregistered.
-        send_apply(Vec::new());
-        return;
-    }
+    *REGISTERED.write() = registered;
 
     let hotkeys = settings
         .bindings
@@ -477,6 +496,10 @@ fn dispatch_action(action: HotkeyAction) {
             }
             HotkeyAction::SeekBackward => seek_by(&ctx, -5_000).await,
             HotkeyAction::SeekForward => seek_by(&ctx, 5_000).await,
+            HotkeyAction::VolumeUp | HotkeyAction::VolumeDown => {
+                let delta = if action == HotkeyAction::VolumeUp { 5 } else { -5 };
+                let _ = ctx.audio.tx.send(AudioMessage::AdjustVolume(delta)).await;
+            }
             HotkeyAction::LikeTrack => {
                 let Some(track_id) = ctx.audio.signals.current_track_id.get() else {
                     return;
@@ -503,4 +526,43 @@ async fn seek_by(ctx: &AppContext, offset_ms: i64) {
         .tx
         .send(AudioMessage::Seek(Duration::from_millis(target)))
         .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_settings_get_ctrl_alt_arrow_volume_bindings() {
+        let mut stored = default_settings();
+        stored.enabled = true;
+        stored.bindings.retain(|binding| !binding.action.starts_with("volume"));
+        let settings = merge_with_defaults(stored);
+
+        assert!(settings.enabled);
+        for (action, key) in [
+            (HotkeyAction::VolumeUp, "ArrowUp"),
+            (HotkeyAction::VolumeDown, "ArrowDown"),
+        ] {
+            let binding = settings.bindings.iter().find(|b| b.action == action.name()).unwrap();
+            assert_eq!(HotkeyAction::from_name(&binding.action), Some(action));
+            assert_eq!(binding.key, key);
+            assert!(binding.enabled);
+            assert!(binding.ctrl && binding.alt && !binding.shift && !binding.meta);
+            #[cfg(not(target_os = "android"))]
+            assert!(to_hotkey(binding).is_some());
+        }
+    }
+
+    #[test]
+    fn new_volume_defaults_do_not_replace_a_custom_arrow_binding() {
+        let mut stored = default_settings();
+        stored.bindings.retain(|binding| !binding.action.starts_with("volume"));
+        let custom = &mut stored.bindings[0];
+        custom.key = "ArrowUp".into();
+        let custom = custom.clone();
+        let settings = merge_with_defaults(stored);
+        assert_eq!(settings.bindings[0], custom);
+        assert!(!settings.bindings.iter().find(|b| b.action == "volumeUp").unwrap().enabled);
+    }
 }
