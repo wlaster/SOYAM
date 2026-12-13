@@ -407,7 +407,9 @@ class _TrackContentPair extends StatelessWidget {
             duration: animationDuration,
             curve: Curves.easeOutCubic,
             opacity: opacity,
-            child: const ClipRect(child: MiniTrackTextInfo()),
+            child: const ClipRect(
+              child: MiniTrackTextInfo(copyOnLongPress: true),
+            ),
           ),
         ),
       ],

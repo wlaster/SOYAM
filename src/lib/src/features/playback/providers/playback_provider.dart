@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/init.dart';
 import 'package:yayma/src/app/session.dart';
+import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
@@ -546,6 +547,24 @@ final FlutterComputed<double> playerPositionMsSignal = computed(
 
 final FlutterSignal<bool> showLyricsSignal = signal<bool>(false);
 final FlutterSignal<bool> hideLyricsOverlaySignal = signal<bool>(false);
+
+void openPlayerLyrics() {
+  batch(() {
+    currentRootSignal.value = AppSection.home;
+    navigateTo(AppSection.home);
+    hideLyricsOverlaySignal.value = false;
+    showLyricsSignal.value = true;
+  });
+}
+
+void togglePlayerLyrics() {
+  if (currentNavStateSignal.peek().section == AppSection.home &&
+      showLyricsSignal.peek()) {
+    showLyricsSignal.value = false;
+  } else {
+    openPlayerLyrics();
+  }
+}
 
 /// True while the lyrics text for the currently displayed track is still
 /// being fetched, or once fetched turns out empty. Used to keep the

@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/core/views/layout/player_bar.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
 import 'package:yayma/src/features/home/views/home_view.dart';
+import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
@@ -13,6 +15,9 @@ PlaybackState state({
   bool playing = false,
   bool wave = false,
   bool explicit = false,
+  List<TrackArtistDto> artists = const [
+    TrackArtistDto(id: '1', name: 'Artist'),
+  ],
 }) => PlaybackState(
   isPlaying: playing,
   isBuffering: false,
@@ -26,7 +31,7 @@ PlaybackState state({
   currentTrack: SimpleTrackDto(
     id: '1',
     title: 'Track',
-    artists: const [TrackArtistDto(id: '1', name: 'Artist')],
+    artists: artists,
     durationMs: 1000,
     isLiked: false,
     isDisliked: false,
@@ -131,6 +136,103 @@ void main() {
     expect(find.text('Добавить в плейлист'), findsOneWidget);
     expect(find.text('Скопировать ссылку'), findsOneWidget);
   });
+
+  for (final (width, pointer) in [
+    (1280.0, PointerDeviceKind.mouse),
+    (460.0, PointerDeviceKind.touch),
+  ]) {
+    testWidgets('player bar copies the held title or artist at $width px', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final copies = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger
+        ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copies.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      playerStateSignal.value = state(
+        artists: const [
+          TrackArtistDto(id: '1', name: 'First'),
+          TrackArtistDto(id: '2', name: 'Second'),
+        ],
+      );
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: PlayerBar())),
+      );
+      await tester.longPress(find.text('Track'), kind: pointer);
+      await tester.longPress(find.text('Second'), kind: pointer);
+      expect(copies, ['Track', 'Second']);
+    });
+  }
+
+  testWidgets(
+    'track actions open a selectable lyrics dialog for the playing track',
+    (tester) async {
+      const firstLine = 'Первая строка';
+      const secondLine = 'Вторая строка подлиннее';
+      String? clipboardText;
+      final messenger = tester.binding.defaultBinaryMessenger
+        ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            clipboardText = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      addTearDown(clearLyricsCache);
+      playerStateSignal.value = state();
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: PlayerBar())),
+      );
+      await tester.tap(find.byTooltip('Действия'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Открыть текст'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LyricsReaderDialog), findsOneWidget);
+
+      lyricsSignal('1').setValue(
+        LyricsResult(
+          [
+            LyricLine(Duration.zero, firstLine, Duration.zero),
+            LyricLine(Duration.zero, secondLine, Duration.zero),
+          ],
+          'Genius',
+          isSynced: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = tester.getRect(find.text(firstLine));
+      final last = tester.getRect(find.text(secondLine));
+      expect(first.left, closeTo(last.left, 0.1));
+      expect(last.top - first.bottom, closeTo(12, 0.1));
+      final drag = await tester.startGesture(
+        first.centerLeft + const Offset(1, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(first.center);
+      await tester.pump();
+      await drag.moveTo(last.centerRight - const Offset(1, 0));
+      await drag.up();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(clipboardText, '$firstLine\n$secondLine');
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
 
   testWidgets('collection play button highlights only its playing collection', (
     tester,

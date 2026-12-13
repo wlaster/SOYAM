@@ -4,10 +4,12 @@ use crate::api::models::{
     SimpleTrackDto, StationCategoryDto, StationItemDto, TrackDetailsDto, format_cover,
 };
 use crate::app::AppContext;
+use crate::lyrics::providers::genius::BrowserFetch;
 use crate::lyrics::{LyricsQuery, ParsedLine, ProviderId, fetch_from_provider, lrc, to_lines_dto};
 use crate::storage::cache::HttpCache;
 use crate::util::flac::extract_native_flac;
 use crate::util::track::CleanId;
+use flutter_rust_bridge::DartFnFuture;
 use foldhash::HashMapExt;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
@@ -127,8 +129,43 @@ macro_rules! map_results {
     };
 }
 
+fn linked_track_id(query: &str) -> Option<String> {
+    let query = query.trim();
+    let url = reqwest::Url::parse(query).or_else(|_| reqwest::Url::parse(&format!("https://{query}"))).ok()?;
+    if url.scheme() != "https"
+        || !matches!(url.host_str(), Some("music.yandex.ru" | "music.yandex.com"))
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return None;
+    }
+
+    let is_id = |id: &str| id.parse::<u64>().is_ok_and(|value| value > 0)
+        && id.bytes().all(|byte| byte.is_ascii_digit());
+    let path: Vec<_> = url.path().strip_prefix('/')?.trim_end_matches('/').split('/').collect();
+    match path.as_slice() {
+        ["track", id] if is_id(id) => Some((*id).into()),
+        ["album", album, "track", id] if is_id(album) && is_id(id) => Some((*id).into()),
+        _ => None,
+    }
+}
+
 pub async fn search(ctx: &AppContext, query: String) -> Option<SearchResultsDto> {
     let (liked, disliked) = get_liked_snapshot(ctx).await;
+    if let Some(id) = linked_track_id(&query) {
+        let tracks = ctx.core.api.fetch_tracks(vec![id.clone()]).await.ok()?;
+        return Some(SearchResultsDto {
+            tracks: tracks.into_iter()
+                .find(|track| track.id.to_base_id() == id)
+                .map(|track| SimpleTrackDto::from_yandex_owned(track, &liked, &disliked))
+                .into_iter()
+                .collect(),
+            albums: vec![],
+            artists: vec![],
+            playlists: vec![],
+        });
+    }
     let results = ctx.core.api.search(&query).await.ok()?;
 
     Some(SearchResultsDto {
@@ -745,9 +782,10 @@ async fn fetch_provider(
     track_id: &str,
     query: Option<&LyricsQuery>,
     yandex_format: Option<LyricsFormat>,
+    browser: &BrowserFetch<'_>,
 ) -> Option<Vec<ParsedLine>> {
     if provider != ProviderId::Yandex {
-        return fetch_from_provider(provider, query?).await;
+        return fetch_from_provider(provider, query?, Some(browser)).await;
     }
     if let Some(format) = yandex_format {
         return fetch_yandex_lyrics(ctx, track_id, format).await;
@@ -765,10 +803,16 @@ async fn fetch_provider_timed(
     track_id: &str,
     query: Option<&LyricsQuery>,
     yandex_format: Option<LyricsFormat>,
+    browser: &BrowserFetch<'_>,
 ) -> Option<(ProviderId, Vec<ParsedLine>)> {
+    let timeout = if provider == ProviderId::Genius {
+        Duration::from_secs(24)
+    } else {
+        PROVIDER_TIMEOUT
+    };
     match tokio::time::timeout(
-        PROVIDER_TIMEOUT,
-        fetch_provider(ctx, provider, track_id, query, yandex_format),
+        timeout,
+        fetch_provider(ctx, provider, track_id, query, yandex_format, browser),
     )
     .await
     {
@@ -854,6 +898,7 @@ pub async fn get_lyrics(
     ctx: &AppContext,
     track_id: String,
     source: Option<String>,
+    fetch_genius_page: impl Fn(String) -> DartFnFuture<Option<String>> + Send + Sync,
 ) -> Option<LyricsResultDto> {
     if let Some(key) = source {
         let provider = ProviderId::from_key(&key)?;
@@ -865,7 +910,7 @@ pub async fn get_lyrics(
         } else {
             build_query(ctx, &track_id).await
         };
-        return fetch_provider_timed(ctx, provider, &track_id, query.as_ref(), None)
+        return fetch_provider_timed(ctx, provider, &track_id, query.as_ref(), None, &fetch_genius_page)
             .await
             .map(|(provider, lines)| to_result(provider, lines));
     }
@@ -873,7 +918,7 @@ pub async fn get_lyrics(
     let yandex_enabled = is_enabled(&enabled, ProviderId::Yandex);
     let mut plain = None;
     if yandex_enabled {
-        let result = fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, None, Some(LyricsFormat::LRC)).await;
+        let result = fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, None, Some(LyricsFormat::LRC), &fetch_genius_page).await;
         if let Some((provider, lines)) = result {
             if has_timed_lyrics(&lines) {
                 return Some(to_result(provider, lines));
@@ -888,7 +933,7 @@ pub async fn get_lyrics(
     let query = if needs_query { build_query(ctx, &track_id).await } else { None };
     let pending = synced_sources.into_iter()
         .filter(|&p| is_enabled(&enabled, p))
-        .map(|p| fetch_provider_timed(ctx, p, &track_id, query.as_ref(), None))
+        .map(|p| fetch_provider_timed(ctx, p, &track_id, query.as_ref(), None, &fetch_genius_page))
         .collect();
     if let Some((provider, lines)) = select_lyrics_results(pending, plain).await {
         // Hybrid providers already returned usable text. Avoid repeating a
@@ -898,10 +943,10 @@ pub async fn get_lyrics(
 
     let mut pending: FuturesUnordered<_> = plain_sources.into_iter()
         .filter(|&p| is_enabled(&enabled, p))
-        .map(|p| fetch_provider_timed(ctx, p, &track_id, query.as_ref(), None))
+        .map(|p| fetch_provider_timed(ctx, p, &track_id, query.as_ref(), None, &fetch_genius_page))
         .collect();
     if yandex_enabled {
-        pending.push(fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, None, Some(LyricsFormat::TEXT)));
+        pending.push(fetch_provider_timed(ctx, ProviderId::Yandex, &track_id, None, Some(LyricsFormat::TEXT), &fetch_genius_page));
     }
     while let Some(result) = pending.next().await {
         if let Some((provider, lines)) = result {
@@ -953,6 +998,26 @@ pub async fn set_lyrics_provider_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_yandex_track_links_as_exact_searches() {
+        for link in [
+            "https://music.yandex.ru/album/76/track/32?utm_source=share",
+            "https://music.yandex.com/track/32/",
+            "music.yandex.ru/track/32",
+        ] {
+            assert_eq!(linked_track_id(link).as_deref(), Some("32"));
+        }
+        for query in [
+            "Imagine Dragons",
+            "https://music.yandex.ru.example/track/32",
+            "https://music.yandex.ru/album/76",
+            "https://music.yandex.ru/album/invalid/track/32",
+            "https://user@music.yandex.ru/track/32",
+        ] {
+            assert_eq!(linked_track_id(query), None);
+        }
+    }
 
     #[test]
     fn station_titles_are_translated_and_mix_word_is_removed() {

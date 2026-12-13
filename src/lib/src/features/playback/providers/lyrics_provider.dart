@@ -1,6 +1,7 @@
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/utils/lru_map.dart';
+import 'package:yayma/src/features/playback/services/genius_webview.dart';
 import 'package:yayma/src/rust/api/content.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
@@ -100,6 +101,7 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
         ctx: ctx,
         trackId: trackId,
         source: source == 'auto' ? null : source,
+        fetchGeniusPage: loadGeniusPageInBrowser,
       ),
     );
     if (result == null) return LyricsResult([], '');

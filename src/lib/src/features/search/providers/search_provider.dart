@@ -66,7 +66,12 @@ void cancelSearchDebounce() {
   _searchDebouncer.cancel();
 }
 
-void setSearchQuery(String query) {
+void setSearchQuery(String query, {bool immediate = false}) {
+  if (immediate) {
+    _searchDebouncer.cancel();
+    searchQuerySignal.value = query;
+    return;
+  }
   _searchDebouncer.run(() {
     searchQuerySignal.value = query;
   }, const Duration(milliseconds: 300));

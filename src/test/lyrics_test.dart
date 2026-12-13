@@ -1,8 +1,11 @@
+import 'dart:ui' show PointerDeviceKind;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
+import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
@@ -105,6 +108,65 @@ void main() {
       expect(find.text('Повторить'), findsOneWidget);
     },
   );
+
+  for (final (source, isSynced) in [('Genius', false), ('LRCLIB', true)]) {
+    testWidgets(
+      'standard selection copies lyrics from $source with line breaks',
+      (tester) async {
+        String? clipboardText;
+        final messenger = tester.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              clipboardText = (call.arguments as Map)['text'] as String;
+            }
+            return null;
+          });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+        await show(
+          tester,
+          LyricsResult(
+            [
+              LyricLine(Duration.zero, 'Первая строка', Duration.zero),
+              LyricLine(
+                isSynced ? const Duration(seconds: 10) : Duration.zero,
+                'Вторая строка',
+                Duration.zero,
+              ),
+            ],
+            source,
+            isSynced: isSynced,
+          ),
+        );
+        if (isSynced) {
+          await tester.tap(find.text('Первая строка'));
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        } else {
+          final first = tester.getRect(find.text('Первая строка'));
+          final last = tester.getRect(find.text('Вторая строка'));
+          final drag = await tester.startGesture(
+            first.centerLeft + const Offset(1, 0),
+            kind: PointerDeviceKind.mouse,
+          );
+          await drag.moveTo(first.center);
+          await tester.pump();
+          await drag.moveTo(last.centerRight - const Offset(1, 0));
+          await drag.up();
+          await tester.pump();
+        }
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(clipboardText, 'Первая строка\nВторая строка');
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    );
+  }
 
   testWidgets('source menu shows only enabled providers', (tester) async {
     applyLyricsProviderSettings(const [

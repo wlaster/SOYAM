@@ -66,7 +66,9 @@ class MiniPlateSurface {
 
 /// Title and artist block of the mini plate.
 class MiniTrackTextInfo extends StatelessWidget {
-  const MiniTrackTextInfo({super.key});
+  final bool copyOnLongPress;
+
+  const MiniTrackTextInfo({super.key, this.copyOnLongPress = false});
 
   @override
   Widget build(BuildContext context) {
@@ -82,17 +84,26 @@ class MiniTrackTextInfo extends StatelessWidget {
             Row(
               children: [
                 Flexible(
-                  child: Text(
-                    meta.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: trackTitleStyle(context, weight: FontWeight.bold),
+                  child: GestureDetector(
+                    onLongPress: copyOnLongPress
+                        ? () => copyTrackText(meta.title)
+                        : null,
+                    child: Text(
+                      meta.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: trackTitleStyle(context, weight: FontWeight.bold),
+                    ),
                   ),
                 ),
                 TrackVersionWidget(version: meta.version, fontSize: 12),
               ],
             ),
-            ArtistNamesWidget(artists: meta.artists, maxLines: 1),
+            ArtistNamesWidget(
+              artists: meta.artists,
+              maxLines: 1,
+              onArtistLongPress: copyOnLongPress ? copyTrackText : null,
+            ),
           ],
         );
       },

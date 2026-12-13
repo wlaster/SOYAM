@@ -23,6 +23,7 @@ class CommonTrackTile extends StatefulWidget {
   final bool isLiked;
   final bool isDisliked;
   final bool isExplicit;
+  final bool linkHighlighted;
   final bool replaceLeadingWhenPlaying;
   final String title;
   final String? version;
@@ -49,6 +50,7 @@ class CommonTrackTile extends StatefulWidget {
     this.isLiked = false,
     this.isDisliked = false,
     this.isExplicit = false,
+    this.linkHighlighted = false,
     this.replaceLeadingWhenPlaying = false,
     this.version,
     this.leading,
@@ -180,7 +182,10 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                               minHeight: isNarrow ? 64 : 72,
                             ),
                             decoration: BoxDecoration(
-                              color: isMenuOpen
+                              color: widget.linkHighlighted
+                                  ? Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: 0.20)
+                                  : isMenuOpen
                                   ? Theme.of(context).colorScheme.onSurface
                                         .withValues(alpha: 0.08)
                                   : Colors.transparent,

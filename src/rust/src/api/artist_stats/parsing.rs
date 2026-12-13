@@ -1,3 +1,5 @@
+pub(super) use crate::util::text::cross_script_key;
+use crate::util::text::folded_alphanumeric;
 use serde_json::Value;
 use std::{collections::HashMap, sync::LazyLock};
 use unicode_normalization::UnicodeNormalization;
@@ -82,10 +84,7 @@ pub(super) fn parse_embed_state(html: &str) -> Option<Value> {
 }
 
 pub(super) fn normalized_artist_name(name: &str) -> String {
-    name.nfkd()
-        .flat_map(char::to_lowercase)
-        .filter(|c| c.is_alphanumeric())
-        .collect()
+    folded_alphanumeric(name)
 }
 
 pub(super) fn spotify_url(value: &str) -> Option<String> {
@@ -168,51 +167,6 @@ impl ArtistName {
 #[cfg(test)]
 pub(super) fn artist_match_score(candidate: &str, wanted: &str) -> u8 {
     ArtistName::new(candidate).match_score(&ArtistName::new(wanted))
-}
-
-pub(super) fn cross_script_key(text: &str) -> String {
-    let mut result = String::new();
-    for c in text.nfkd().flat_map(char::to_lowercase) {
-        let mapped = match c {
-            'а' => "a",
-            'б' => "b",
-            'в' => "v",
-            'г' => "g",
-            'д' => "d",
-            'е' | 'э' => "e",
-            'ж' => "zh",
-            'з' => "z",
-            'и' | 'й' => "i",
-            'к' => "k",
-            'л' => "l",
-            'м' => "m",
-            'н' => "n",
-            'о' => "o",
-            'п' => "p",
-            'р' => "r",
-            'с' => "s",
-            'т' => "t",
-            'у' => "u",
-            'ф' => "f",
-            'х' => "kh",
-            'ц' => "ts",
-            'ч' => "ch",
-            'ш' => "sh",
-            'щ' => "sch",
-            'ъ' | 'ь' => "",
-            'ы' => "y",
-            'ю' => "yu",
-            'я' => "ya",
-            _ => {
-                if c.is_alphanumeric() {
-                    result.push(c);
-                }
-                continue;
-            }
-        };
-        result.push_str(mapped);
-    }
-    result
 }
 
 pub(super) fn matching_track_score(html: &str, titles: &HashMap<String, Vec<u64>>) -> usize {

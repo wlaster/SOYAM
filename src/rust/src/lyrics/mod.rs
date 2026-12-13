@@ -121,11 +121,12 @@ impl ProviderId {
 pub async fn fetch_from_provider(
     provider: ProviderId,
     query: &LyricsQuery,
+    browser: Option<&providers::genius::BrowserFetch<'_>>,
 ) -> Option<Vec<ParsedLine>> {
     let album = query.album.as_deref();
     match provider {
         ProviderId::Yandex => None,
-        ProviderId::Genius => providers::genius::get_lyrics(&query.title, &query.artist).await,
+        ProviderId::Genius => providers::genius::get_lyrics(&query.title, &query.artist, browser).await,
         ProviderId::LyricsOvh => {
             providers::lyricsovh::get_lyrics(&query.title, &query.artist).await
         }
@@ -214,7 +215,7 @@ mod tests {
         };
         let lines = tokio::time::timeout(
             Duration::from_secs(15),
-            fetch_from_provider(provider, &query),
+            fetch_from_provider(provider, &query, None),
         )
         .await
         .expect("lyrics source timed out")
@@ -248,7 +249,7 @@ mod tests {
         use futures::future::join_all;
         let checks = ProviderId::ALL.into_iter().filter(|p| *p != ProviderId::Yandex).map(|provider| async move {
             let query = LyricsQuery { id: String::new(), title: "Believer".into(), artist: "Imagine Dragons".into(), duration: 204, album: None };
-            let result = tokio::time::timeout(Duration::from_secs(20), fetch_from_provider(provider, &query)).await;
+            let result = tokio::time::timeout(Duration::from_secs(20), fetch_from_provider(provider, &query, None)).await;
             match result {
                 Ok(Some(lines)) if lines.iter().any(|line| !line.text.trim().is_empty()) => {
                     let dto = to_lines_dto(lines);

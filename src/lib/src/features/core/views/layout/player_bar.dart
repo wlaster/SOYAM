@@ -226,6 +226,8 @@ class _TrackInfoState extends State<_TrackInfo> {
                                     valueListenable: _isTitleHovered,
                                     builder: (context, hovered, _) {
                                       return GestureDetector(
+                                        onLongPress: () =>
+                                            copyTrackText(meta.title),
                                         onTap: () {
                                           if (meta.albumId != null) {
                                             navigateTo(
@@ -265,6 +267,7 @@ class _TrackInfoState extends State<_TrackInfo> {
                           artists: meta.artists,
                           fontSize: 16,
                           maxLines: 1,
+                          onArtistLongPress: copyTrackText,
                         ),
                       ],
                     ),
@@ -325,7 +328,10 @@ class _PlayerControls extends StatelessWidget {
                     children:
                         [
                               IconButton(
-                                tooltip: showLyricsSignal.value
+                                tooltip:
+                                    currentNavStateSignal().section ==
+                                            AppSection.home &&
+                                        showLyricsSignal.value
                                     ? 'Скрыть текст'
                                     : 'Показать текст',
                                 icon: Icon(
@@ -335,8 +341,7 @@ class _PlayerControls extends StatelessWidget {
                                       ? accentColor
                                       : onSurfaceVariant,
                                 ),
-                                onPressed: () => showLyricsSignal.value =
-                                    !showLyricsSignal.value,
+                                onPressed: togglePlayerLyrics,
                               ),
                               IconButton(
                                 tooltip: 'Перемешивание',

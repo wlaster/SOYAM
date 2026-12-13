@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show ScrollDirection, SelectedContent;
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -62,6 +62,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
 
   bool _initialScrollDone = false;
   bool _manualReading = false;
+  bool _selectingLyrics = false;
   Timer? _manualReadingTimer;
   List<double> _lineOffsets = [];
   double? _viewportTop;
@@ -123,6 +124,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
       _manualReadingTimer?.cancel();
       _manualReading = false;
       _initialScrollDone = !widget.visible;
+      _selectingLyrics = false;
       _activeIndexSignal.value = -1;
       hideLyricsOverlaySignal.value = false;
 
@@ -133,6 +135,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
       if (!widget.visible) {
         _manualReadingTimer?.cancel();
         _manualReading = false;
+        _selectingLyrics = false;
       }
       if (widget.visible) {
         _initialScrollDone = false;
@@ -152,7 +155,10 @@ class _LyricsWidgetState extends State<LyricsWidget> {
   double get _rowHeight => Platform.isAndroid ? 60.0 : 110.0;
 
   void _scrollToIndex(int index) {
-    if (!_manualReading && widget.visible && _scrollController.hasClients) {
+    if (!_manualReading &&
+        !_selectingLyrics &&
+        widget.visible &&
+        _scrollController.hasClients) {
       final targetScroll =
           (index < _lineOffsets.length
                   ? _lineOffsets[index]
@@ -244,6 +250,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                 onSelected: (source) {
                   _manualReadingTimer?.cancel();
                   _manualReading = false;
+                  _selectingLyrics = false;
                   _initialScrollDone = false;
                   hideLyricsOverlaySignal.value = false;
                   if (lyricsSourceSignal.value == source) {
@@ -320,198 +327,236 @@ class _LyricsWidgetState extends State<LyricsWidget> {
           children: [
             _sourceControls(lyricsAsync.value),
             Expanded(
-              child: lyricsAsync.map(
-                data: (result) {
-                  final lines = result.items;
-                  if (lines.isEmpty) return _emptyLyrics();
-                  if (!result.isSynced) {
-                    return LayoutBuilder(
-                      builder: (context, constraints) => ShaderMask(
-                        shaderCallback: (rect) => const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            Colors.white,
-                            Colors.white,
-                            Colors.transparent,
-                          ],
-                          stops: [0, 0.12, 0.72, 1],
-                        ).createShader(rect),
-                        blendMode: BlendMode.dstIn,
-                        child: ListView.builder(
-                          key: PageStorageKey(
-                            '${widget.trackId}_${result.providerName}_plain',
-                          ),
-                          primary: false,
-                          padding: EdgeInsets.fromLTRB(
-                            24,
-                            Platform.isWindows ? 32 : 8,
-                            24,
-                            constraints.maxHeight / 2,
-                          ),
-                          itemCount: lines.length,
-                          itemBuilder: (context, index) => Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              (lines[index] as LyricLine).text,
-                              textAlign: TextAlign.center,
-                              style: _lyricTextStyle(
-                                color: Theme.of(context).colorScheme.onSurface,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
+              child: SelectionArea(
+                key: ValueKey((widget.trackId, lyricsSourceSignal.value)),
+                onSelectionChanged: (content) {
+                  final selecting =
+                      content != null && content.plainText.isNotEmpty;
+                  if (_selectingLyrics == selecting) return;
+                  setState(() => _selectingLyrics = selecting);
+                  if (selecting && _scrollController.hasClients) {
+                    _scrollController.jumpTo(_scrollController.offset);
                   }
-                  return Stack(
-                    children: [
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final viewportHeight = constraints.maxHeight;
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (!mounted) return;
-                            final box = context.findRenderObject();
-                            if (box is RenderBox && box.hasSize) {
-                              final top = box.localToGlobal(Offset.zero).dy;
-                              if (_viewportTop == null ||
-                                  (top - _viewportTop!).abs() > .5) {
-                                setState(() => _viewportTop = top);
-                              }
-                            }
-                          });
-                          final textWidth =
-                              (constraints.maxWidth -
-                                      (Platform.isAndroid ? 32 : 96))
-                                  .clamp(1.0, double.infinity);
-                          final heights = lines.map((item) {
-                            if (item is! LyricLine) return _rowHeight;
-                            final painter = TextPainter(
-                              text: TextSpan(
-                                text: item.text,
-                                style: _lyricTextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                              textDirection: Directionality.of(context),
-                              textScaler: MediaQuery.textScalerOf(context),
-                            )..layout(maxWidth: textWidth);
-                            final height = (painter.height + 36).clamp(
-                              _rowHeight,
-                              double.infinity,
-                            );
-                            painter.dispose();
-                            return height;
-                          }).toList();
-                          final anchor = Platform.isAndroid
-                              ? viewportHeight * .43
-                              : (MediaQuery.sizeOf(context).height / 2 -
-                                        (_viewportTop ?? 100))
-                                    .clamp(0.0, viewportHeight);
-                          var offset = 0.0;
-                          _lineOffsets = [
-                            for (var i = 0; i < heights.length; i++)
-                              (() {
-                                final center =
-                                    offset +
-                                    heights[i] / 2 +
-                                    (anchor - heights.first / 2).clamp(
-                                      0.0,
-                                      double.infinity,
-                                    ) -
-                                    anchor;
-                                offset += heights[i];
-                                return center;
-                              })(),
-                          ];
-
-                          return SignalBuilder(
-                            builder: (context) {
-                              final activeIndex = _activeIndexSignal.value;
-
-                              if (!_manualReading &&
-                                  activeIndex != -1 &&
-                                  (Platform.isAndroid ||
-                                      _viewportTop != null)) {
-                                WidgetsBinding.instance.addPostFrameCallback((
-                                  _,
-                                ) {
-                                  _scrollToIndex(activeIndex);
-                                });
-                              }
-
-                              return ShaderMask(
-                                shaderCallback: (rect) => const LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.transparent,
-                                    Colors.white,
-                                    Colors.white,
-                                    Colors.transparent,
-                                  ],
-                                  stops: [0.0, 0.25, 0.75, 1.0],
-                                ).createShader(rect),
-                                blendMode: BlendMode.dstIn,
-                                child: ScrollConfiguration(
-                                  behavior: ScrollConfiguration.of(
-                                    context,
-                                  ).copyWith(scrollbars: false),
-                                  child:
-                                      NotificationListener<ScrollNotification>(
-                                        onNotification: _handleManualScroll,
-                                        child: ListView.builder(
-                                          key: const ValueKey('synced_lyrics'),
-                                          controller: _scrollController,
-                                          physics:
-                                              const ClampingScrollPhysics(),
-                                          itemCount: lines.length,
-                                          padding: EdgeInsets.only(
-                                            top: (anchor - heights.first / 2)
-                                                .clamp(0.0, double.infinity),
-                                            bottom: (viewportHeight - anchor)
-                                                .clamp(0.0, double.infinity),
-                                          ),
-                                          itemBuilder: (context, index) {
-                                            final item = lines[index];
-                                            final isActive =
-                                                index == activeIndex;
-                                            final distance =
-                                                (index - activeIndex).abs();
-
-                                            return Semantics(
-                                              key: ValueKey('lyric_$index'),
-                                              selected: isActive,
-                                              child: SizedBox(
-                                                height: heights[index],
-                                                child: _LyricRow(
-                                                  key: ValueKey(
-                                                    '${widget.trackId}_$index',
-                                                  ),
-                                                  item: item,
-                                                  isActive: isActive,
-                                                  distance: distance,
-                                                  manualReading: _manualReading,
-                                                ),
-                                              ),
-                                            );
-                                          },
+                },
+                child: lyricsAsync.map(
+                  data: (result) {
+                    final lines = result.items;
+                    if (lines.isEmpty) return _emptyLyrics();
+                    if (!result.isSynced) {
+                      return LayoutBuilder(
+                        builder: (context, constraints) => ShaderMask(
+                          shaderCallback: (rect) => const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.transparent,
+                              Colors.white,
+                              Colors.white,
+                              Colors.transparent,
+                            ],
+                            stops: [0, 0.12, 0.72, 1],
+                          ).createShader(rect),
+                          blendMode: BlendMode.dstIn,
+                          child: ListView(
+                            key: PageStorageKey(
+                              '${widget.trackId}_${result.providerName}_plain',
+                            ),
+                            primary: false,
+                            padding: EdgeInsets.fromLTRB(
+                              24,
+                              Platform.isWindows ? 32 : 8,
+                              24,
+                              constraints.maxHeight / 2,
+                            ),
+                            children: [
+                              _LyricsLines(
+                                children: [
+                                  for (final line
+                                      in lines.whereType<LyricLine>())
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 12,
+                                      ),
+                                      child: Text(
+                                        line.text,
+                                        textAlign: TextAlign.center,
+                                        style: _lyricTextStyle(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurface,
+                                          fontWeight: FontWeight.w800,
                                         ),
                                       ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    return Stack(
+                      children: [
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final viewportHeight = constraints.maxHeight;
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (!mounted) return;
+                              final box = context.findRenderObject();
+                              if (box is RenderBox && box.hasSize) {
+                                final top = box.localToGlobal(Offset.zero).dy;
+                                if (_viewportTop == null ||
+                                    (top - _viewportTop!).abs() > .5) {
+                                  setState(() => _viewportTop = top);
+                                }
+                              }
+                            });
+                            final textWidth =
+                                (constraints.maxWidth -
+                                        (Platform.isAndroid ? 32 : 96))
+                                    .clamp(1.0, double.infinity);
+                            final heights = lines.map((item) {
+                              if (item is! LyricLine) return _rowHeight;
+                              final painter = TextPainter(
+                                text: TextSpan(
+                                  text: item.text,
+                                  style: _lyricTextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                  ),
                                 ),
+                                textDirection: Directionality.of(context),
+                                textScaler: MediaQuery.textScalerOf(context),
+                              )..layout(maxWidth: textWidth);
+                              final height = (painter.height + 36).clamp(
+                                _rowHeight,
+                                double.infinity,
                               );
-                            },
-                          );
-                        },
-                      ),
-                    ],
-                  );
-                },
-                loading: () => const _LyricsLoadingIndicator(),
-                error: (Object e, _) => _emptyLyrics(error: e.toString()),
+                              painter.dispose();
+                              return height;
+                            }).toList();
+                            final anchor = Platform.isAndroid
+                                ? viewportHeight * .43
+                                : (MediaQuery.sizeOf(context).height / 2 -
+                                          (_viewportTop ?? 100))
+                                      .clamp(0.0, viewportHeight);
+                            var offset = 0.0;
+                            _lineOffsets = [
+                              for (var i = 0; i < heights.length; i++)
+                                (() {
+                                  final center =
+                                      offset +
+                                      heights[i] / 2 +
+                                      (anchor - heights.first / 2).clamp(
+                                        0.0,
+                                        double.infinity,
+                                      ) -
+                                      anchor;
+                                  offset += heights[i];
+                                  return center;
+                                })(),
+                            ];
+
+                            return SignalBuilder(
+                              builder: (context) {
+                                final activeIndex = _activeIndexSignal.value;
+
+                                if (!_manualReading &&
+                                    !_selectingLyrics &&
+                                    activeIndex != -1 &&
+                                    (Platform.isAndroid ||
+                                        _viewportTop != null)) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    _scrollToIndex(activeIndex);
+                                  });
+                                }
+
+                                return ShaderMask(
+                                  shaderCallback: (rect) =>
+                                      const LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Colors.transparent,
+                                          Colors.white,
+                                          Colors.white,
+                                          Colors.transparent,
+                                        ],
+                                        stops: [0.0, 0.25, 0.75, 1.0],
+                                      ).createShader(rect),
+                                  blendMode: BlendMode.dstIn,
+                                  child: ScrollConfiguration(
+                                    behavior: ScrollConfiguration.of(
+                                      context,
+                                    ).copyWith(scrollbars: false),
+                                    child: NotificationListener<ScrollNotification>(
+                                      onNotification: _handleManualScroll,
+                                      child: ListView(
+                                        key: const ValueKey('synced_lyrics'),
+                                        controller: _scrollController,
+                                        physics: const ClampingScrollPhysics(),
+                                        padding: EdgeInsets.only(
+                                          top: (anchor - heights.first / 2)
+                                              .clamp(0.0, double.infinity),
+                                          bottom: (viewportHeight - anchor)
+                                              .clamp(0.0, double.infinity),
+                                        ),
+                                        children: [
+                                          _LyricsLines(
+                                            children: [
+                                              for (
+                                                var index = 0;
+                                                index < lines.length;
+                                                index++
+                                              )
+                                                (() {
+                                                  final item = lines[index];
+                                                  final isActive =
+                                                      index == activeIndex;
+                                                  final distance =
+                                                      (index - activeIndex)
+                                                          .abs();
+
+                                                  return Semantics(
+                                                    key: ValueKey(
+                                                      'lyric_$index',
+                                                    ),
+                                                    selected: isActive,
+                                                    child: SizedBox(
+                                                      height: heights[index],
+                                                      child: _LyricRow(
+                                                        key: ValueKey(
+                                                          '${widget.trackId}_$index',
+                                                        ),
+                                                        item: item,
+                                                        isActive: isActive,
+                                                        distance: distance,
+                                                        manualReading:
+                                                            _manualReading ||
+                                                            _selectingLyrics,
+                                                      ),
+                                                    ),
+                                                  );
+                                                })(),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                  loading: () => const _LyricsLoadingIndicator(),
+                  error: (Object e, _) => _emptyLyrics(error: e.toString()),
+                ),
               ),
             ),
           ],
@@ -794,6 +839,44 @@ class _LyricTimerWidgetState extends State<_LyricTimerWidget>
   }
 }
 
+class _LyricsLines extends StatefulWidget {
+  const _LyricsLines({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<_LyricsLines> createState() => _LyricsLinesState();
+}
+
+class _LyricsLinesState extends State<_LyricsLines> {
+  final _LyricsSelectionDelegate _delegate = _LyricsSelectionDelegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionContainer(
+    delegate: _delegate,
+    child: Column(children: widget.children),
+  );
+}
+
+// Preserve line breaks when a selection crosses individual lyric rows.
+class _LyricsSelectionDelegate extends StaticSelectionContainerDelegate {
+  @override
+  SelectedContent? getSelectedContent() {
+    final lines = [
+      for (final selectable in selectables)
+        if (selectable.getSelectedContent() case final SelectedContent selected)
+          selected.plainText,
+    ];
+    return lines.isEmpty ? null : SelectedContent(plainText: lines.join('\n'));
+  }
+}
+
 class LyricsReaderDialog extends StatefulWidget {
   final String trackId;
   final String title;
@@ -860,7 +943,6 @@ class _LyricsReaderDialogState extends State<LyricsReaderDialog> {
       builder: (context) {
         final cs = Theme.of(context).colorScheme;
         final lyricsAsync = lyricsSignal(widget.trackId).value;
-
         Widget buildLyrics() {
           return lyricsAsync.map(
             data: (result) {
@@ -876,21 +958,33 @@ class _LyricsReaderDialogState extends State<LyricsReaderDialog> {
                   ),
                 );
               }
-              return ListView.builder(
-                controller: widget.scrollController,
-                itemCount: lines.length,
-                itemBuilder: (context, index) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Text(
-                    lines[index].text,
-                    style: TextStyle(
-                      color: cs.onSurface,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      height: 1.3,
-                      letterSpacing: -0.5,
+              return SelectionArea(
+                child: ListView(
+                  controller: widget.scrollController,
+                  children: [
+                    _LyricsLines(
+                      children: [
+                        for (final line in lines)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                line.text,
+                                textAlign: TextAlign.left,
+                                style: TextStyle(
+                                  color: cs.onSurface,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.3,
+                                  letterSpacing: -0.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
+                  ],
                 ),
               );
             },

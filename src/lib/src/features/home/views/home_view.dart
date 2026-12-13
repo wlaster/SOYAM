@@ -501,8 +501,7 @@ class _HomeMainControls extends StatelessWidget {
                           size: 24,
                           color: showLyrics ? accentColor : onSurfaceVariant,
                         ),
-                        onPressed: () =>
-                            showLyricsSignal.value = !showLyricsSignal.value,
+                        onPressed: togglePlayerLyrics,
                       ),
                       IconButton(
                         tooltip: 'Перемешивание',
@@ -552,8 +551,7 @@ class _HomeMainControls extends StatelessWidget {
                     size: small ? 20 : 24,
                     color: showLyrics ? accentColor : onSurfaceVariant,
                   ),
-                  onPressed: () =>
-                      showLyricsSignal.value = !showLyricsSignal.value,
+                  onPressed: togglePlayerLyrics,
                 ),
                 SizedBox(width: small ? 8 : 12),
                 IconButton(

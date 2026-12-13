@@ -28,6 +28,27 @@ class _SearchViewState extends State<SearchView> {
   final _scrollController = SmoothScrollController(debugLabel: 'search');
   EffectCleanup? _refreshSub;
   var _lastRefreshSeen = 0;
+  String? _dismissedLink;
+
+  bool _isLinkedTrack(String query, SimpleTrackDto track) {
+    final trimmed = query.trim();
+    final url = Uri.tryParse(
+      trimmed.contains('://') ? trimmed : 'https://$trimmed',
+    );
+    if (url == null ||
+        url.scheme != 'https' ||
+        !const {'music.yandex.ru', 'music.yandex.com'}.contains(url.host)) {
+      return false;
+    }
+    final path = url.pathSegments
+        .where((segment) => segment.isNotEmpty)
+        .toList();
+    return switch (path) {
+      ['track', final id] ||
+      ['album', _, 'track', final id] => track.id.split(':').first == id,
+      _ => false,
+    };
+  }
 
   @override
   void initState() {
@@ -58,6 +79,7 @@ class _SearchViewState extends State<SearchView> {
         // No subscription while the tab is hidden; results arriving in
         // the background don't rebuild it, they are picked up on open.
         final searchResultsAsync = visibleSignal(context, searchResultsSignal);
+        final query = visibleSignal(context, searchQuerySignal);
         final screenWidth = MediaQuery.sizeOf(context).width;
         final isNarrow = screenWidth < 600;
 
@@ -76,13 +98,18 @@ class _SearchViewState extends State<SearchView> {
                   if (isNarrow) const SizedBox(height: 8),
                   TextField(
                     controller: _controller,
-                    onChanged: setSearchQuery,
+                    onChanged: (value) {
+                      _dismissedLink = null;
+                      setSearchQuery(value);
+                    },
+                    onSubmitted: (value) =>
+                        setSearchQuery(value, immediate: true),
                     style: TextStyle(
                       fontSize: isNarrow ? 18 : 24,
                       color: Theme.of(context).colorScheme.onSurface,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Треки, альбомы, артисты...',
+                      hintText: 'Название, исполнитель или ссылка',
                       hintStyle: TextStyle(
                         color: Theme.of(
                           context,
@@ -149,6 +176,14 @@ class _SearchViewState extends State<SearchView> {
                   return _SearchResults(
                     results: results,
                     controller: _scrollController,
+                    highlightedTrackId:
+                        _dismissedLink != query &&
+                            results.tracks.length == 1 &&
+                            _isLinkedTrack(query, results.tracks.single)
+                        ? results.tracks.single.id
+                        : null,
+                    onDismissHighlight: () =>
+                        setState(() => _dismissedLink = query),
                   );
                 },
                 loading: () => const CommonLoadingWidget(),
@@ -180,7 +215,7 @@ class _EmptySearchState extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Начните вводить текст',
+            'Введите название или вставьте ссылку на трек Яндекс Музыки',
             style: TextStyle(
               color: onSurface.withValues(alpha: 0.38),
               fontSize: 18,
@@ -195,8 +230,15 @@ class _EmptySearchState extends StatelessWidget {
 class _SearchResults extends StatefulWidget {
   final SearchResultsDto results;
   final ScrollController controller;
+  final String? highlightedTrackId;
+  final VoidCallback onDismissHighlight;
 
-  const _SearchResults({required this.results, required this.controller});
+  const _SearchResults({
+    required this.results,
+    required this.controller,
+    required this.highlightedTrackId,
+    required this.onDismissHighlight,
+  });
 
   @override
   State<_SearchResults> createState() => _SearchResultsState();
@@ -359,6 +401,10 @@ class _SearchResultsState extends State<_SearchResults> {
               itemBuilder: (context, i) => _TrackSearchTile(
                 track: results.tracks[i],
                 tracks: results.tracks,
+                dismissHighlight:
+                    results.tracks[i].id == widget.highlightedTrackId
+                    ? widget.onDismissHighlight
+                    : null,
               ),
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 40)),
@@ -374,14 +420,25 @@ class _TrackSearchTile extends StatelessWidget {
   final SimpleTrackDto track;
 
   final List<SimpleTrackDto> tracks;
-  const _TrackSearchTile({required this.track, required this.tracks});
+  final VoidCallback? dismissHighlight;
+  const _TrackSearchTile({
+    required this.track,
+    required this.tracks,
+    this.dismissHighlight,
+  });
 
   @override
   Widget build(BuildContext context) {
+    void play() {
+      dismissHighlight?.call();
+      unawaited(PlaybackController.playTrackList(tracks, track.id));
+    }
+
     return CommonTrackTile(
       trackId: track.id,
       isDisliked: track.isDisliked,
       isExplicit: track.isExplicit,
+      linkHighlighted: dismissHighlight != null,
       title: track.title,
       version: track.version,
       artists: track.artists,
@@ -389,12 +446,14 @@ class _TrackSearchTile extends StatelessWidget {
       leading: AppCover(coverUrl: track.coverUrl),
       durationMs: track.durationMs,
       isLiked: track.isLiked,
-      onTap: () => PlaybackController.playTrackList(tracks, track.id),
-      onTitleTap: () {
-        if (track.albumId != null) {
-          navigateTo(AppSection.album, track.albumId);
-        }
-      },
+      onTap: play,
+      onTitleTap: dismissHighlight != null
+          ? play
+          : () {
+              if (track.albumId != null) {
+                navigateTo(AppSection.album, track.albumId);
+              }
+            },
     );
   }
 }

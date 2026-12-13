@@ -1,9 +1,16 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
+import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
+
+Future<void> copyTrackText(String text) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  showAppSuccess('Текст скопирован');
+}
 
 class TrackVersionWidget extends StatelessWidget {
   final String? version;
@@ -51,6 +58,7 @@ class ArtistNamesWidget extends StatelessWidget {
 
   /// Overrides the default navigation, e.g. to close a sheet first.
   final void Function(String artistId)? onArtistTap;
+  final void Function(String name)? onArtistLongPress;
 
   const ArtistNamesWidget({
     required this.artists,
@@ -61,6 +69,7 @@ class ArtistNamesWidget extends StatelessWidget {
     this.alignment = WrapAlignment.start,
     this.maxLines,
     this.onArtistTap,
+    this.onArtistLongPress,
   });
 
   void _openArtist(String artistId) => onArtistTap != null
@@ -87,6 +96,7 @@ class ArtistNamesWidget extends StatelessWidget {
                   key: ValueKey('nav_artist_${artists[i].id}_$i'),
                   artist: artists[i],
                   onTap: () => _openArtist(artists[i].id),
+                  onLongPress: onArtistLongPress,
                   fontSize: fontSize,
                   color: resolvedColor,
                   hoverColor: resolvedHoverColor,
@@ -116,6 +126,7 @@ class ArtistNamesWidget extends StatelessWidget {
           key: ValueKey('nav_artist_${artist.id}_$i'),
           artist: artist,
           onTap: () => _openArtist(artist.id),
+          onLongPress: onArtistLongPress,
           fontSize: fontSize,
           color: resolvedColor,
           hoverColor: resolvedHoverColor,
@@ -142,6 +153,7 @@ class ArtistNamesWidget extends StatelessWidget {
 class _SingleArtistName extends StatefulWidget {
   final TrackArtistDto artist;
   final VoidCallback? onTap;
+  final void Function(String name)? onLongPress;
   final double fontSize;
   final Color color;
   final Color hoverColor;
@@ -153,6 +165,7 @@ class _SingleArtistName extends StatefulWidget {
     required this.hoverColor,
     super.key,
     this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -173,6 +186,9 @@ class _SingleArtistNameState extends State<_SingleArtistName> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
+        onLongPress: widget.onLongPress == null
+            ? null
+            : () => widget.onLongPress!(widget.artist.name),
         child: Text(
           widget.artist.name,
           style: TextStyle(
