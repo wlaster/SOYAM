@@ -128,6 +128,7 @@ impl AudioController {
         let handle = tokio::spawn(async move {
             let mut buffering_duration = std::time::Duration::ZERO;
             let check_interval = std::time::Duration::from_millis(125);
+            let mut requested = None;
 
             loop {
                 tokio::time::sleep(check_interval).await;
@@ -153,6 +154,18 @@ impl AudioController {
                         progress_clock.sync_stream_state(&src);
                     }
 
+                    let generation = controller.playback_generation.load(Ordering::SeqCst);
+                    let due = controller.transition_due(generation);
+                    if requested == Some(generation) && due {
+                        continue;
+                    }
+                    requested = None;
+                    if due
+                        && tx.try_send(AudioMessage::Crossfade(generation)).is_ok()
+                    {
+                        requested = Some(generation);
+                        continue;
+                    }
                     if engine.is_empty() {
                         let position = engine.pos();
                         let duration_ms = signals.duration_ms.get();
@@ -223,7 +236,7 @@ impl AudioController {
         let start_paused = !self.signals.is_playing.get();
         let start_pos = std::time::Duration::from_millis(position_ms);
         // Use soft_reload = true to avoid resetting playback signals
-        self.play_track(track, start_paused, start_pos, true).await;
+        self.play_track(track, start_paused, start_pos, true, 0).await;
     }
 
     pub fn invalidate_track(&self, track_id: &str) {
@@ -237,14 +250,38 @@ impl AudioController {
         self.engine.recreate(device_name)
     }
 
+    pub(crate) fn transition_due(&self, generation: u64) -> bool {
+        let ms = u64::from(crate::app::settings::CROSSFADE_SECONDS.load(Ordering::Relaxed)) * 1000;
+        if ms == 0 || self.playback_generation.load(Ordering::SeqCst) != generation
+            || !self.signals.is_playing.get() || self.signals.is_buffering.get()
+            || self.signals.repeat_mode.get() == crate::audio::enums::RepeatMode::Single
+            || self.engine.is_empty() {
+            return false;
+        }
+        if self.signals.repeat_mode.get() != crate::audio::enums::RepeatMode::All
+            && self.signals.queue_index.get().saturating_add(1) >= self.signals.queue.get().len()
+        {
+            return false;
+        }
+        let duration = self.signals.duration_ms.get();
+        let left = duration.saturating_sub(self.engine.pos().as_millis() as u64);
+        left > 0 && left <= ms.min(duration / 2)
+    }
+
     pub(crate) async fn play_track(
         &self,
         track: Track,
         start_paused: bool,
         start_pos: std::time::Duration,
         soft_reload: bool,
+        end_ms: u64,
     ) {
-        if !soft_reload {
+        if end_ms > 0 {
+            if let Some(task) = self.current_playback_task.lock().await.take() {
+                task.abort();
+            }
+            self.signals.update_progress(0, 0);
+        } else if !soft_reload {
             self.stop().await;
         } else {
             // Only stop current task and clear engine, without resetting UI signals.
@@ -434,7 +471,7 @@ impl AudioController {
                         }));
                     }
 
-                    engine.play_source(source);
+                    engine.play_source(source, end_ms);
 
                     if start_pos.as_millis() > 0 {
                         let _ = engine.try_seek(start_pos);
@@ -443,7 +480,7 @@ impl AudioController {
 
                     signals.set_buffering(false);
 
-                    if start_paused {
+                    if start_paused || (end_ms > 0 && !signals.is_playing.get()) {
                         engine.pause();
                         signals.set_playing(false);
                     } else {

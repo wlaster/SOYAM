@@ -61,6 +61,7 @@ impl Drop for AbortOnDrop {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AdvanceReason {
     TrackEnded,
+    Crossfade(u64),
     Skipped,
 }
 
@@ -78,7 +79,7 @@ pub struct AudioSystem {
     signals: AudioSignals,
     tx: mpsc::Sender<AudioMessage>,
     db: Arc<tokio::sync::Mutex<crate::db::AppDatabase>>,
-    volume_save: watch::Sender<u8>,
+    volume_save: watch::Sender<(String, u8)>,
     context_generation: Arc<AtomicU64>,
     #[cfg(not(any(target_os = "android")))]
     smtc_guards: Vec<AbortOnDrop>,
@@ -171,12 +172,13 @@ impl AudioSystem {
 
         let effect_handles = controller.get_effect_handles();
 
-        let (volume_save, mut volume_updates) = watch::channel(signals.volume.get());
+        let (volume_save, mut volume_updates) = watch::channel((String::new(), signals.volume.get()));
         let volume_db = db.clone();
         tokio::spawn(async move {
             while volume_updates.changed().await.is_ok() {
-                let volume = *volume_updates.borrow_and_update();
-                if let Err(error) = volume_db.lock().await.save_setting("volume", &volume).await {
+                let mut db = volume_db.lock().await;
+                let (key, volume) = volume_updates.borrow_and_update().clone();
+                if let Err(error) = db.save_setting(&key, &volume).await {
                     tracing::warn!(?error, "volume_save_failed");
                 }
             }
@@ -413,12 +415,16 @@ impl AudioSystem {
         }
     }
 
-    async fn play_filtered_track(&mut self, mut track: Track, start_paused: bool, mut position: Duration, soft_reload: bool) {
+    async fn play_filtered_track(&mut self, track: Track, start_paused: bool, position: Duration, soft_reload: bool) {
+        self.start_filtered_track(track, start_paused, position, soft_reload, 0).await;
+    }
+
+    async fn start_filtered_track(&mut self, mut track: Track, start_paused: bool, mut position: Duration, soft_reload: bool, end_ms: u64) {
         let limit = self.signals.queue.get().len().max(1);
         for _ in 0..=limit {
             let disliked = self.state.read().await.liked.is_disliked(&track.id);
             if !disliked && (crate::app::settings::ALLOW_ADULT_CONTENT.load(Ordering::Relaxed) || !crate::app::settings::is_adult_track(&track)) {
-                if !crate::app::settings::is_adult_track(&track) {
+                if !track.id.starts_with("local-") && !crate::app::settings::is_adult_track(&track) {
                     let api = self.yandex.api.clone();
                     let tx = self.tx.clone();
                     let id = track.id.clone();
@@ -433,7 +439,7 @@ impl AudioSystem {
                 if !soft_reload {
                     self.queue.record_history(&track, false);
                 }
-                self.controller.play_track(track, start_paused, position, soft_reload).await;
+                self.controller.play_track(track, start_paused, position, soft_reload, end_ms).await;
                 return;
             }
             match self.queue.skip_track().await {
@@ -580,6 +586,13 @@ impl AudioSystem {
             AudioMessage::TrackEnded => {
                 self.on_track_ended().await;
             }
+            AudioMessage::Crossfade(generation) => {
+                if self.controller.transition_due(generation) {
+                    let duration = self.signals.duration_ms.get();
+                    self.signals.set_buffering(true);
+                    self.advance_queue(AdvanceReason::Crossfade(duration)).await;
+                }
+            }
             AudioMessage::Seek(dur) => self.controller.seek(dur).await,
             AudioMessage::SetVolume(volume) => self.set_volume(volume.min(100)),
             AudioMessage::AdjustVolume(delta) => {
@@ -608,6 +621,12 @@ impl AudioSystem {
                     use crate::util::track::CleanId;
                     let ids: Vec<String> = ids.iter().map(|id| id.to_base_id().to_owned()).collect();
                     let selected = selected.to_base_id().to_owned();
+                    if selected.starts_with("local-") {
+                        let files = crate::storage::local::FILES.lock().await;
+                        let tracks = files.iter().map(|(_, meta)| (meta.id.clone(), crate::util::track::track_from_metadata(meta))).collect();
+                        let (tracks, index) = crate::util::track::ordered_playback_tracks(&ids, &selected, &tracks)?;
+                        return Ok((crate::audio::queue::PlaybackContext::Standalone, tracks, index));
+                    }
                     let offline = stream_manager.is_track_offline(&selected).await;
                     let metadata = db.lock().await.get_track_metadata(&ids).await.map_err(|e| e.to_string())?;
                     let mut fetched: std::collections::HashMap<String, Track> = metadata.iter()
@@ -828,14 +847,23 @@ impl AudioSystem {
                 }
             }
             AudioMessage::SetAudioDevice(device_name) => {
-                self.signals.selected_device.set(device_name.clone());
-                // Don't hold the actor on a DB write; persist in background.
-                let db = self.db.clone();
-                tokio::spawn(async move {
-                    let mut db = db.lock().await;
+                use crate::app::settings::volume_key;
+                let old = self.signals.selected_device.get();
+                let current = self.signals.volume.get();
+                if let Err(error) = self.controller.recreate_engine(device_name.as_deref()) {
+                    (self.error_sink)(error.to_string());
+                    return;
+                }
+                let volume = {
+                    let mut db = self.db.lock().await;
+                    let _ = db.save_setting(&volume_key(old.as_deref()), &current).await;
                     let _ = db.save_setting("audio_device", &device_name).await;
-                });
-                self.recreate_stream().await;
+                    db.load_setting::<u8>(&volume_key(device_name.as_deref())).await
+                        .ok().flatten().unwrap_or(current).min(100)
+                };
+                self.signals.selected_device.set(device_name);
+                self.set_volume(volume);
+                self.reload_track().await;
             }
             AudioMessage::RecreateStream => {
                 self.recreate_stream().await;
@@ -848,7 +876,8 @@ impl AudioSystem {
 
     fn set_volume(&self, volume: u8) {
         self.controller.set_volume(f32::from(volume) / 100.0);
-        self.volume_save.send_replace(volume);
+        let key = crate::app::settings::volume_key(self.signals.selected_device.get().as_deref());
+        self.volume_save.send_replace((key, volume));
     }
 
     async fn on_track_ended(&mut self) {
@@ -863,7 +892,7 @@ impl AudioSystem {
     // vs skip_wave/skip (user skip). Shared tail plays or auto-starts wave.
     async fn advance_queue(&mut self, reason: AdvanceReason) {
         let next = match reason {
-            AdvanceReason::TrackEnded => {
+            AdvanceReason::TrackEnded | AdvanceReason::Crossfade(_) => {
                 self.queue.wave_finish_track();
                 self.queue.get_next_track().await
             }
@@ -880,9 +909,14 @@ impl AudioSystem {
             if self.queue.in_wave() {
                 self.send_wave_track_started(&next_track);
             }
-            self.play_filtered_track(next_track, false, Duration::ZERO, false)
+            let end_ms = if let AdvanceReason::Crossfade(ms) = reason { ms } else { 0 };
+            self.start_filtered_track(next_track, false, Duration::ZERO, false, end_ms)
                 .await;
         } else {
+            if matches!(reason, AdvanceReason::Crossfade(_)) {
+                self.signals.set_buffering(false);
+                self.signals.set_playing(false);
+            }
             // Queue ended, start "My Wave"
             let yandex = self.yandex.clone();
             let generation = self.begin_context_change();

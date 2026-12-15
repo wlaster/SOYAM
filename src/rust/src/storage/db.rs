@@ -16,7 +16,7 @@ pub struct AppDatabase {
     conn: Connection,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TrackMetadata {
     pub id: String,
     pub title: String,

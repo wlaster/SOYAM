@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -253,10 +254,12 @@ class TrackContextActions {
     final ctx = appContextSignal.value;
     if (ctx == null) return;
 
+    final operation = Object();
     showAppSuccess(
       mode == DownloadMode.cache
           ? 'Скачивание в кэш началось...'
           : 'Скачивание в файл началось...',
+      operation: operation,
     );
     downloadingTracksSignal.value = {...downloadingTracksSignal.value, trackId};
 
@@ -267,13 +270,18 @@ class TrackContextActions {
         toCache: mode == DownloadMode.cache,
       );
       if (mode == DownloadMode.cache) {
-        showAppSuccess('Трек скачан');
+        showAppSuccess('Трек скачан', operation: operation);
         unawaited(refreshDownloadedTracks());
       } else if (paths.isNotEmpty && paths.first.isNotEmpty) {
-        showAppSuccess('Трек сохранён в файл: ${paths.first}', brief: true);
+        showAppSuccess(
+          'Трек сохранён',
+          folder: File(paths.first).absolute.parent.uri,
+          brief: true,
+          operation: operation,
+        );
       }
     } on Object catch (e) {
-      showAppError('Ошибка: $e');
+      showAppError('Ошибка: $e', operation: operation);
     } finally {
       final newSet = {...downloadingTracksSignal.value}..remove(trackId);
       downloadingTracksSignal.value = newSet;

@@ -9,6 +9,7 @@ import 'package:yayma/src/rust/api/content.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 final FlutterSignal<String> searchQuerySignal = signal<String>('');
+final FlutterSignal<int> pastedLinkSignal = signal<int>(0);
 
 bool searchArtistsCollapsed = false;
 bool searchAlbumsCollapsed = false;

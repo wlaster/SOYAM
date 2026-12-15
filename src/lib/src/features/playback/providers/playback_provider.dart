@@ -107,6 +107,7 @@ Future<void> _initPlaybackUnsafe() async {
   _eventSub = rust.appEventStream(ctx: ctx).listen((event) {
     switch (event) {
       case rust.AppEvent_PlaybackStateChanged(field0: final state):
+        selectedAudioDeviceSignal.value = state.selectedDevice;
         playerStateSignal.value = state;
       case rust.AppEvent_PlaybackProgress(field0: final progress):
         playerProgressSignal.value = progress;
@@ -291,7 +292,6 @@ Future<void> refreshAudioDevices() async {
 Future<void> setAudioDevice(String deviceName) async {
   final ctx = appContextSignal.value;
   if (ctx == null) return;
-  selectedAudioDeviceSignal.value = deviceName.isEmpty ? null : deviceName;
   await rust.setAudioDevice(ctx: ctx, deviceName: deviceName);
 }
 
@@ -755,15 +755,16 @@ class PlaybackController {
           ],
         ),
       );
-  static int _volumeBeforeMute = 100;
+  static final _volumeBeforeMute = <String?, int>{};
 
   static Future<void> toggleMute() async {
+    final device = selectedAudioDeviceSignal.peek();
     final volume = playerVolumeSignal.peek();
     if (volume > 0) {
-      _volumeBeforeMute = volume;
+      _volumeBeforeMute[device] = volume;
       await changeVolume(0);
     } else {
-      await changeVolume(_volumeBeforeMute);
+      await changeVolume(_volumeBeforeMute[device] ?? 100);
     }
   }
 

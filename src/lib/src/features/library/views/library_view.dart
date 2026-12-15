@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:m3e_core/m3e_core.dart';
@@ -18,6 +19,7 @@ import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_list.dart';
 import 'package:yayma/src/features/core/views/widgets/track_tile.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
+import 'package:yayma/src/features/library/views/local_music_tab.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
@@ -31,6 +33,10 @@ class LibraryView extends StatefulWidget {
 class _LibraryViewState extends State<LibraryView>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  final bool _desktop =
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  int get _dislikesIndex => _desktop ? 5 : 4;
+  final _localKey = GlobalKey<LocalMusicTabState>();
   final TextEditingController _searchController = TextEditingController();
   late AppSection _root;
   bool _refreshBusy = false;
@@ -61,7 +67,9 @@ class _LibraryViewState extends State<LibraryView>
           await refreshLikedAlbums();
         case 3:
           await refreshLikedArtists();
-        case 4:
+        case 4 when _desktop:
+          await _localKey.currentState?.reload();
+        case 4 || 5:
           await refreshDislikedTracks();
       }
     } finally {
@@ -76,13 +84,14 @@ class _LibraryViewState extends State<LibraryView>
     final initialIndex = currentSection == AppSection.playlists ? 1 : 0;
     _root = currentRootSignal.value;
     _tabController = TabController(
-      length: 5,
+      length: _dislikesIndex + 1,
       vsync: this,
       initialIndex: initialIndex,
     );
     _searchController.text = librarySearchQuerySignal.value;
     _tabController.addListener(() {
-      if (_tabController.index == 4 && !_tabController.indexIsChanging) {
+      if (_tabController.index == _dislikesIndex &&
+          !_tabController.indexIsChanging) {
         unawaited(refreshDislikedTracks());
       }
       if (mounted) setState(() {});
@@ -105,7 +114,7 @@ class _LibraryViewState extends State<LibraryView>
           track?.id != lastTrack?.id ||
           track?.isDisliked != lastTrack?.isDisliked;
       lastTrack = track;
-      if (changed && _tabController.index == 4) {
+      if (changed && _tabController.index == _dislikesIndex) {
         unawaited(refreshDislikedTracks());
       }
     });
@@ -239,12 +248,13 @@ class _LibraryViewState extends State<LibraryView>
               context,
             ).colorScheme.onSurfaceVariant,
             dividerColor: Colors.transparent,
-            tabs: const [
-              Tab(text: 'Любимые треки'),
-              Tab(text: 'Плейлисты'),
-              Tab(text: 'Любимые альбомы'),
-              Tab(text: 'Любимые исполнители'),
-              Tab(text: 'Дизлайки'),
+            tabs: [
+              const Tab(text: 'Любимые треки'),
+              const Tab(text: 'Плейлисты'),
+              const Tab(text: 'Любимые альбомы'),
+              const Tab(text: 'Любимые исполнители'),
+              if (_desktop) const Tab(text: 'Локальные файлы'),
+              const Tab(text: 'Дизлайки'),
             ],
           ),
         ),
@@ -256,6 +266,7 @@ class _LibraryViewState extends State<LibraryView>
               _PlaylistsTab(onCreate: () => _showCreatePlaylistDialog(context)),
               const _LikedAlbumsTab(),
               const _LikedArtistsTab(),
+              if (_desktop) LocalMusicTab(key: _localKey),
               const _DislikedTracksTab(),
             ],
           ),

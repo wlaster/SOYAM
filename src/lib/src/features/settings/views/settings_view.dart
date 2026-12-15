@@ -35,6 +35,7 @@ class SettingsView extends StatefulWidget {
 class _SettingsViewState extends State<SettingsView> {
   late final FutureSignal<bool> _adultContentSignal;
   late final FutureSignal<String?> _pathSignal;
+  late final FutureSignal<String> _formatSignal;
   late final FutureSignal<int> _cacheSizeSignal;
   late final FutureSignal<int> _trackCacheSizeSignal;
   late final FutureSignal<String> _versionSignal;
@@ -60,6 +61,10 @@ class _SettingsViewState extends State<SettingsView> {
           ) ??
           true,
     );
+    _formatSignal = futureSignal(() async {
+      final ctx = appContextSignal.value;
+      return ctx == null ? 'auto' : await rust.getDownloadFormat(ctx: ctx);
+    });
     _pathSignal = futureSignal(() async {
       final ctx = appContextSignal.value;
       if (ctx == null) return null;
@@ -239,6 +244,40 @@ class _SettingsViewState extends State<SettingsView> {
                       );
                     },
                   ),
+                  SignalBuilder(
+                    builder: (context) {
+                      final format = _formatSignal.value.value;
+                      return _SettingItem(
+                        title: 'Формат аудиофайла',
+                        subtitle: format == null || format == 'auto'
+                            ? 'Авто учитывает качество воспроизведения'
+                            : 'Только выбранный формат, если он доступен',
+                        icon: Icons.audio_file_rounded,
+                        onTap: format == null ? null : () {},
+                        trailing: _SettingsChoiceMenu<String>(
+                          selected: format ?? 'auto',
+                          options: const [
+                            ('auto', 'Авто'),
+                            ('mp3', 'MP3'),
+                            ('flac', 'FLAC'),
+                          ],
+                          onSelected: format == null
+                              ? null
+                              : (value) async {
+                                  if (value == format) return;
+                                  if (await runRustAction(
+                                    (ctx) => rust.setDownloadFormat(
+                                      ctx: ctx,
+                                      format: value,
+                                    ),
+                                  )) {
+                                    await _formatSignal.refresh();
+                                  }
+                                },
+                        ),
+                      );
+                    },
+                  ),
                   const SizedBox(height: 32),
                   const _SectionTitle(title: 'Визуальные эффекты'),
                   const SizedBox(height: 20),
@@ -378,9 +417,13 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const SizedBox(height: 32),
                   ],
+                  const _SectionTitle(title: 'Система'),
+                  const SizedBox(height: 20),
+                  const _AudioSlider(crossfade: true),
+                  const SizedBox(height: 8),
+                  const _AudioSlider(crossfade: false),
                   if (context.isDesktop) ...[
-                    const _SectionTitle(title: 'Система'),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 8),
                     SignalBuilder(
                       builder: (context) {
                         final enabled = _closeToTraySignal.value;
@@ -399,8 +442,8 @@ class _SettingsViewState extends State<SettingsView> {
                         );
                       },
                     ),
-                    const SizedBox(height: 32),
                   ],
+                  const SizedBox(height: 32),
                   const _SectionTitle(title: 'Рекомендации'),
                   const SizedBox(height: 20),
                   AiContentReductionSetting(
@@ -1225,6 +1268,84 @@ class _AboutAppCard extends StatelessWidget {
   }
 }
 
+class _AudioSlider extends StatefulWidget {
+  const _AudioSlider({required this.crossfade});
+  final bool crossfade;
+
+  @override
+  State<_AudioSlider> createState() => _AudioSliderState();
+}
+
+class _AudioSliderState extends State<_AudioSlider> {
+  static const levels = ['Выкл.', 'Слабая', 'Средняя', 'Сильная'];
+  int? saved;
+  int? preview;
+  bool saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final value = await audio_settings.getTransitionSetting(
+      crossfade: widget.crossfade,
+    );
+    if (mounted) setState(() => saved = value);
+  }
+
+  Future<void> _save(double value) async {
+    final next = value.round();
+    setState(() => saving = true);
+    final ok = await runRustAction(
+      (ctx) => audio_settings.setTransitionSetting(
+        ctx: ctx,
+        crossfade: widget.crossfade,
+        value: next,
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      if (ok) saved = next;
+      preview = null;
+      saving = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = preview ?? saved ?? 0;
+    final max = widget.crossfade ? 12 : levels.length - 1;
+    final label = widget.crossfade && value > 0 ? '$value с' : levels[value];
+    return _SettingItem(
+      title: widget.crossfade ? 'Crossfade' : 'Нормализация громкости',
+      subtitle: widget.crossfade
+          ? 'Плавный переход между треками · $label'
+          : 'Выравнивание громкости треков · $label',
+      icon: widget.crossfade
+          ? Icons.compare_arrows_rounded
+          : Icons.equalizer_rounded,
+      onTap: () {},
+      trailing: SizedBox(
+        width: context.isNarrow ? 120 : 200,
+        child: Slider(
+          value: value.toDouble(),
+          max: max.toDouble(),
+          divisions: max,
+          label: label,
+          semanticFormatterCallback: (v) =>
+              widget.crossfade ? '${v.round()} с' : levels[v.round()],
+          onChanged: saved == null || saving
+              ? null
+              : (v) => setState(() => preview = v.round()),
+          onChangeEnd: (v) => unawaited(_save(v)),
+        ),
+      ),
+    );
+  }
+}
+
 class _SettingItem extends StatelessWidget {
   final String title;
   final String subtitle;
@@ -1240,6 +1361,10 @@ class _SettingItem extends StatelessWidget {
     this.trailing,
   });
 
+  bool get _hasChoiceMenu =>
+      trailing is SettingsProgressAppearanceMenu ||
+      trailing is _SettingsChoiceMenu<String>;
+
   @override
   Widget build(BuildContext context) {
     final primaryColor = Theme.of(context).colorScheme.primary;
@@ -1248,11 +1373,8 @@ class _SettingItem extends StatelessWidget {
     final isNarrow = context.isNarrow;
     return InkWell(
       onTap: onTap,
-      canRequestFocus:
-          onTap != null && trailing is! SettingsProgressAppearanceMenu,
-      focusColor: trailing is SettingsProgressAppearanceMenu
-          ? Colors.transparent
-          : null,
+      canRequestFocus: onTap != null && !_hasChoiceMenu,
+      focusColor: _hasChoiceMenu ? Colors.transparent : null,
       onHover: (_) {},
       hoverColor: onSurface.withValues(alpha: 0.06),
       borderRadius: BorderRadius.circular(AppRadius.sm),
@@ -1323,9 +1445,28 @@ class SettingsProgressAppearanceMenu extends StatelessWidget {
   ];
 
   @override
+  Widget build(BuildContext context) => _SettingsChoiceMenu(
+    selected: selected,
+    options: _styles,
+    onSelected: (value) => unawaited(setProgressAppearance(value)),
+  );
+}
+
+class _SettingsChoiceMenu<T> extends StatelessWidget {
+  const _SettingsChoiceMenu({
+    required this.selected,
+    required this.options,
+    required this.onSelected,
+  });
+
+  final T selected;
+  final List<(T, String)> options;
+  final ValueChanged<T>? onSelected;
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final current = _styles.firstWhere((style) => style.$1 == selected);
+    final current = options.firstWhere((style) => style.$1 == selected);
     return MenuAnchor(
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
@@ -1336,7 +1477,7 @@ class SettingsProgressAppearanceMenu extends StatelessWidget {
         ),
       ),
       menuChildren: [
-        for (final style in _styles)
+        for (final style in options)
           MenuItemButton(
             style: ButtonStyle(
               minimumSize: const WidgetStatePropertyAll(Size(180, 44)),
@@ -1359,7 +1500,7 @@ class SettingsProgressAppearanceMenu extends StatelessWidget {
                 style.$1 == selected ? colors.primary : colors.onSurface,
               ),
             ),
-            onPressed: () => unawaited(setProgressAppearance(style.$1)),
+            onPressed: () => onSelected?.call(style.$1),
             child: Text(style.$2),
           ),
       ],
@@ -1386,8 +1527,9 @@ class SettingsProgressAppearanceMenu extends StatelessWidget {
                 : Colors.transparent,
           ),
         ),
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
+        onPressed: onSelected == null
+            ? null
+            : () => controller.isOpen ? controller.close() : controller.open(),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

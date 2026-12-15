@@ -114,6 +114,7 @@ pub enum AudioQuality {
 #[flutter_rust_bridge::frb(unignore)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SearchResultsDto {
+    pub linked_track_id: Option<String>,
     pub tracks: Vec<SimpleTrackDto>,
     pub albums: Vec<SimpleAlbumDto>,
     pub artists: Vec<SimpleArtistDto>,
@@ -277,6 +278,7 @@ pub enum RepeatModeDto {
 #[flutter_rust_bridge::frb(unignore)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PlaybackState {
+    pub selected_device: Option<String>,
     pub is_playing: bool,
     pub is_buffering: bool,
     pub volume: u8,

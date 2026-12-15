@@ -2,6 +2,25 @@ use crate::api::models::{AudioEffectDto, AudioQuality, BandDto, EffectParamDto, 
 use crate::app::{AppContext, SETTINGS_CHANGED};
 use crate::audio::commands::AudioMessage;
 
+pub async fn get_transition_setting(crossfade: bool) -> u8 {
+    use crate::app::settings::{CROSSFADE_SECONDS, NORMALIZATION};
+    let setting = if crossfade { &CROSSFADE_SECONDS } else { &NORMALIZATION };
+    setting.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub async fn set_transition_setting(ctx: &AppContext, crossfade: bool, value: u8) -> Result<(), crate::api::models::AppError> {
+    use crate::app::settings::{CROSSFADE_SECONDS, NORMALIZATION};
+    let (key, setting, value) = if crossfade {
+        ("crossfade_seconds", &CROSSFADE_SECONDS, value.min(12))
+    } else {
+        ("normalization", &NORMALIZATION, value.min(3))
+    };
+    let mut db = ctx.core.db.lock().await;
+    db.save_setting(key, &value).await?;
+    setting.store(value, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 pub async fn get_audio_quality(ctx: &AppContext) -> AudioQuality {
     ctx.core.api.get_quality()
 }

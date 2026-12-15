@@ -7,7 +7,6 @@ use crate::app::AppContext;
 use crate::lyrics::providers::genius::BrowserFetch;
 use crate::lyrics::{LyricsQuery, ParsedLine, ProviderId, fetch_from_provider, lrc, to_lines_dto};
 use crate::storage::cache::HttpCache;
-use crate::util::flac::extract_native_flac;
 use crate::util::track::CleanId;
 use flutter_rust_bridge::DartFnFuture;
 use foldhash::HashMapExt;
@@ -33,13 +32,6 @@ static DOWNLOAD_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLo
         .build()
         .expect("download client")
 });
-static TRACK_DOWNLOAD_LOCKS: OnceLock<Mutex<foldhash::HashMap<String, Arc<Mutex<()>>>>> =
-    OnceLock::new();
-
-fn track_download_locks() -> &'static Mutex<foldhash::HashMap<String, Arc<Mutex<()>>>> {
-    TRACK_DOWNLOAD_LOCKS.get_or_init(|| Mutex::new(foldhash::HashMap::new()))
-}
-
 /// Stream a download response to `part_path` without buffering the whole
 /// track in RAM (FLAC tracks are tens of MB).
 async fn stream_response_to_file(
@@ -156,6 +148,7 @@ pub async fn search(ctx: &AppContext, query: String) -> Option<SearchResultsDto>
     if let Some(id) = linked_track_id(&query) {
         let tracks = ctx.core.api.fetch_tracks(vec![id.clone()]).await.ok()?;
         return Some(SearchResultsDto {
+            linked_track_id: Some(id.clone()),
             tracks: tracks.into_iter()
                 .find(|track| track.id.to_base_id() == id)
                 .map(|track| SimpleTrackDto::from_yandex_owned(track, &liked, &disliked))
@@ -166,16 +159,52 @@ pub async fn search(ctx: &AppContext, query: String) -> Option<SearchResultsDto>
             playlists: vec![],
         });
     }
-    let results = ctx.core.api.search(&query).await.ok()?;
-
-    Some(SearchResultsDto {
+    let alternate = crate::util::text::alternate_query(&query);
+    let (primary, extra) = tokio::join!(ctx.core.api.search(&query), async {
+        let alternate = alternate?;
+        tokio::time::timeout(Duration::from_millis(1500), ctx.core.api.search(&alternate))
+            .await.ok()?.ok()
+    });
+    let mut results = primary.ok().into_iter().chain(extra).map(|results| SearchResultsDto {
+        linked_track_id: None,
         tracks: map_results!(results.tracks, |t| {
             SimpleTrackDto::from_yandex(&t, &liked, &disliked)
         }),
         albums: map_results!(results.albums, SimpleAlbumDto::from_yandex),
         artists: map_results!(results.artists, SimpleArtistDto::from_yandex),
         playlists: map_results!(results.playlists, SimplePlaylistDto::from_yandex),
-    })
+    });
+    let mut combined = results.next()?;
+    if let Some(extra) = results.next() {
+        for t in extra.tracks {
+            if !combined.tracks.iter().any(|item| item.id == t.id) { combined.tracks.push(t); }
+        }
+        for a in extra.artists {
+            if !combined.artists.iter().any(|item| item.id == a.id) { combined.artists.push(a); }
+        }
+        for a in extra.albums {
+            if !combined.albums.iter().any(|item| item.id == a.id) { combined.albums.push(a); }
+        }
+        for p in extra.playlists {
+            if !combined.playlists.iter().any(|item| (item.uid, item.kind) == (p.uid, p.kind)) {
+                combined.playlists.push(p);
+            }
+        }
+    }
+    Some(combined)
+}
+
+pub async fn get_download_format(ctx: &AppContext) -> Result<String, AppError> {
+    Ok(ctx.core.db.lock().await.load_setting::<String>("download_format").await?
+        .filter(|f| matches!(f.as_str(), "mp3" | "flac")).unwrap_or_else(|| "auto".into()))
+}
+
+pub async fn set_download_format(ctx: &AppContext, format: String) -> Result<(), AppError> {
+    if !matches!(format.as_str(), "auto" | "mp3" | "flac") {
+        return Err(AppError::Unknown("Неизвестный формат загрузки".into()));
+    }
+    ctx.core.db.lock().await.save_setting("download_format", &format).await?;
+    Ok(())
 }
 
 pub async fn set_download_path(ctx: &AppContext, path: String) -> Result<(), AppError> {
@@ -192,6 +221,7 @@ enum DownloadDestination {
     Files {
         directory: std::path::PathBuf,
         prefix: String,
+        format: String,
     },
 }
 
@@ -201,6 +231,7 @@ enum DownloadBatchTarget {
     Files {
         directory: std::path::PathBuf,
         width: usize,
+        format: String,
     },
 }
 
@@ -208,7 +239,8 @@ impl DownloadBatchTarget {
     fn destination(&self, index: usize) -> DownloadDestination {
         match self {
             Self::Cache => DownloadDestination::Cache,
-            Self::Files { directory, width } => DownloadDestination::Files {
+            Self::Files { directory, width, format } => DownloadDestination::Files {
+                format: format.clone(),
                 directory: directory.clone(),
                 prefix: format!("{:0width$} - ", index + 1, width = width),
             },
@@ -269,7 +301,11 @@ async fn download_track_to_destination(
     let mut dto = SimpleTrackDto::from_yandex_owned(track, &liked, &disliked);
     dto.cover_url = orig_cover_url;
 
-    let (url, codec) = api.fetch_track_url_for_download(track_id.clone()).await
+    let format = match &destination {
+        DownloadDestination::Cache => "auto",
+        DownloadDestination::Files { format, .. } => format.as_str(),
+    };
+    let (url, codec) = api.fetch_file_in_format(track_id.clone(), format).await
         .map_err(|e| AppError::Unknown(format!("Получение ссылки для скачивания: {e}")))?;
 
     let ext = if codec.contains("flac") {
@@ -293,7 +329,7 @@ async fn download_track_to_destination(
             .unwrap_or("Unknown Artist");
 
         let (directory, prefix) = match destination {
-            DownloadDestination::Files { directory, prefix } => (directory, prefix),
+            DownloadDestination::Files { directory, prefix, .. } => (directory, prefix),
             DownloadDestination::Cache => unreachable!(),
         };
         let safe_base_name =
@@ -304,18 +340,7 @@ async fn download_track_to_destination(
         dir
     };
 
-    let bytes = if to_cache {
-        // Deduplicate parallel downloads of the same track and never expose
-        // a partially written file: stream to `.part`, then atomically rename.
-        let guard = {
-            let mut locks = track_download_locks().lock().await;
-            locks
-                .entry(track_id.clone())
-                .or_insert_with(|| Arc::new(Mutex::new(())))
-                .clone()
-        };
-        let _permit = guard.lock().await;
-
+    if to_cache {
         // Another task may have finished while we waited for the lock.
         if dest_path.exists()
             && let Ok(meta) = tokio::fs::metadata(&dest_path).await
@@ -345,46 +370,29 @@ async fn download_track_to_destination(
             }
         }
         return Ok(dest_path.to_string_lossy().into_owned());
-    } else {
-        // File downloads: still stream to tmp to avoid RAM spikes.
-        let tmp_path = dest_path.with_extension("download_tmp");
-        download_track_file(api, &track_id, &url, &codec, &tmp_path).await?;
-        let bytes = tokio::fs::read(&tmp_path)
-            .await
-            .map_err(|e| AppError::Unknown(e.to_string()))?;
-        let _ = tokio::fs::remove_file(&tmp_path).await;
-        bytes
-    };
-
-    if to_cache {
-        return Ok(dest_path.to_string_lossy().into_owned());
     }
 
-    if ext == "flac" && !bytes.starts_with(b"fLaC") {
-        let temp_path = dest_path.with_extension("m4a_tmp");
-        tokio::fs::write(&temp_path, &bytes).await?;
-
-        let input_path_str = temp_path.to_string_lossy().into_owned();
-        let output_path_str = dest_path.to_string_lossy().into_owned();
-
-        let extraction_result = tokio::task::spawn_blocking(move || {
-            extract_native_flac(&input_path_str, &output_path_str)
-        })
-        .await
-        .map_err(|e| AppError::Unknown(e.to_string()))?;
-
-        let _ = tokio::fs::remove_file(&temp_path).await;
-
-        if let Err(e) = extraction_result {
-            tracing::error!("Failed to extract native FLAC: {}", e);
-            tokio::fs::write(&dest_path, &bytes).await?;
-        }
-    } else {
-        tokio::fs::write(&dest_path, &bytes).await?;
+    // Keep temporary files on the destination filesystem and preserve the
+    // extension for Lofty's format detection. Publish only after tagging.
+    let staging = dest_path.with_file_name(format!(".soyam-{:016x}.{ext}", rand::random::<u64>()));
+    let container = staging.with_extension("m4a_tmp");
+    let result: Result<(), AppError> = async {
+        download_track_file(api, &track_id, &url, &codec, &staging).await?;
+        let file = staging.clone();
+        let source = container.clone();
+        tokio::task::spawn_blocking(move || crate::util::flac::prepare_audio_file(&file, &source, ext)
+            .map_err(|e| AppError::Unknown(format!("Проверка формата {ext}: {e}"))))
+            .await.map_err(|e| AppError::Unknown(e.to_string()))??;
+        embed_metadata(&staging, dto, ctx.core.http_cache.clone()).await
+            .map_err(|e| AppError::Unknown(format!("Не удалось записать теги: {e}")))?;
+        tokio::fs::rename(&staging, &dest_path).await?;
+        Ok(())
+    }.await;
+    let _ = tokio::fs::remove_file(&container).await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&staging).await;
     }
-
-    let cache = ctx.core.http_cache.clone();
-    let _ = embed_metadata(&dest_path, dto, cache).await;
+    result?;
     Ok(dest_path.to_string_lossy().into_owned())
 }
 
@@ -395,11 +403,19 @@ async fn download_tracks_with_target(
 ) -> Vec<(usize, Result<String, AppError>)> {
     use futures::stream::{self, StreamExt};
 
+    let mut locks = HashMap::new();
     stream::iter(track_ids.into_iter().enumerate())
         .map(|(index, track_id)| {
             let ctx = ctx.clone();
             let destination = target.destination(index);
+            let lock = matches!(&destination, DownloadDestination::Cache).then(|| {
+                locks.entry(track_id.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
+            });
             async move {
+                let _guard = match lock {
+                    Some(lock) => Some(lock.lock_owned().await),
+                    None => None,
+                };
                 ctx.send_event(crate::api::simple::AppEvent::TrackDownloadStarted(
                     track_id.clone(),
                 ));
@@ -454,6 +470,7 @@ pub async fn download_tracks(
             tokio::fs::create_dir_all(&directory).await?;
         }
         DownloadBatchTarget::Files {
+            format: get_download_format(ctx).await?,
             directory,
             width: track_ids.len().to_string().len(),
         }
@@ -534,7 +551,7 @@ async fn embed_metadata(
         tagged_file.clear();
         let primary_tag_type = tagged_file.primary_tag_type();
         tagged_file.insert_tag(Tag::new(primary_tag_type));
-        let tag = tagged_file.primary_tag_mut().unwrap();
+        let tag = tagged_file.primary_tag_mut().ok_or("Формат не поддерживает теги")?;
 
         tag.set_title(title);
         tag.set_artist(artists);
@@ -551,7 +568,7 @@ async fn embed_metadata(
             );
         }
 
-        let _ = tag.save_to_path(&path_buf, WriteOptions::default());
+        tag.save_to_path(&path_buf, WriteOptions::default())?;
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
     })
     .await??;
@@ -1101,4 +1118,12 @@ mod tests {
         assert!(!has_timed_lyrics(&lrc::parse("[00:02.00]")));
         assert!(has_timed_lyrics(&lrc::parse("[00:02.00]Singing")));
     }
+}
+
+pub async fn local_music(ctx: &AppContext, paths: Vec<String>, remove: Option<String>) -> Result<Vec<SimpleTrackDto>, AppError> {
+    crate::storage::local::update(ctx, paths, remove).await
+}
+
+pub async fn is_track_link(query: String) -> bool {
+    linked_track_id(&query).is_some()
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -19,8 +20,10 @@ import 'package:yayma/src/features/home/views/home_view.dart';
 import 'package:yayma/src/features/library/views/library_view.dart';
 import 'package:yayma/src/features/library/views/playlist_view.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
+import 'package:yayma/src/features/search/providers/search_provider.dart';
 import 'package:yayma/src/features/search/views/search_view.dart';
 import 'package:yayma/src/features/settings/views/settings_view.dart';
+import 'package:yayma/src/rust/api/content.dart' show isTrackLink;
 
 class AppLayout extends StatefulWidget {
   const AppLayout({super.key});
@@ -31,6 +34,57 @@ class AppLayout extends StatefulWidget {
 
 class _AppLayoutState extends State<AppLayout> {
   final PageStorageBucket _bucket = PageStorageBucket();
+
+  bool get _canPasteLink {
+    final focus = FocusManager.instance.primaryFocus?.context;
+    return mounted &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        currentNavStateSignal.peek().section != AppSection.yandexId &&
+        focus?.widget is! EditableText &&
+        focus?.findAncestorWidgetOfExactType<EditableText>() == null;
+  }
+
+  KeyEventResult _pasteShortcut(KeyEvent event) {
+    final keys = HardwareKeyboard.instance;
+    if (event is! KeyDownEvent ||
+        event.physicalKey != PhysicalKeyboardKey.keyV ||
+        !keys.isControlPressed ||
+        keys.isAltPressed ||
+        keys.isShiftPressed ||
+        keys.isMetaPressed ||
+        !_canPasteLink) {
+      return KeyEventResult.ignored;
+    }
+    unawaited(_pasteLink());
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _pasteLink() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (text == null ||
+        text.isEmpty ||
+        !await isTrackLink(query: text) ||
+        !_canPasteLink) {
+      return;
+    }
+    setSearchQuery(text, immediate: true);
+    pastedLinkSignal.value++;
+    if (currentNavStateSignal.peek().section != AppSection.search) {
+      navigateTo(AppSection.search);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addLateKeyEventHandler(_pasteShortcut);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeLateKeyEventHandler(_pasteShortcut);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

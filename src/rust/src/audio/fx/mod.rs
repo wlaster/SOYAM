@@ -57,6 +57,10 @@ pub struct FxSource<T: BlockSource + Send + 'static> {
     buffer: [f32; BUFFER_SIZE],
     buffer_pos: usize,
     buffer_len: usize,
+    energy: f64,
+    measured_samples: u64,
+    gain: f32,
+    samples_per_second: f32,
 }
 
 impl<T: BlockSource + Send + 'static> FxSource<T> {
@@ -70,6 +74,10 @@ impl<T: BlockSource + Send + 'static> FxSource<T> {
             buffer: [0.0; BUFFER_SIZE],
             buffer_pos: 0,
             buffer_len: 0,
+            energy: 0.0,
+            measured_samples: 0,
+            gain: 1.0,
+            samples_per_second: sample_rate as f32 * channels as f32,
         }
     }
 
@@ -105,8 +113,35 @@ impl<T: BlockSource + Send + 'static> FxSource<T> {
         }
 
         self.chain.process_block(&mut self.buffer, self.buffer_len);
+        self.normalize();
 
         true
+    }
+
+    fn normalize(&mut self) {
+        let level = crate::app::settings::NORMALIZATION.load(std::sync::atomic::Ordering::Relaxed);
+        if level == 0 && self.gain == 1.0 { return; }
+        let block = &mut self.buffer[..self.buffer_len];
+        let energy = block.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+        // Ignore silence below -50 dBFS and estimate one gain per track.
+        if energy > 1e-5 * block.len() as f64 {
+            self.energy += energy;
+            self.measured_samples += block.len() as u64;
+        }
+        let mut target = 1.0;
+        if level > 0 && self.measured_samples as f32 >= self.samples_per_second * 0.4 {
+            let rms = (self.energy / self.measured_samples as f64).sqrt() as f32;
+            let correction = (-18.0 - 20.0 * rms.log10()).clamp(-12.0, 6.0);
+            target = 10f32.powf(correction * level as f32 / 60.0);
+        }
+        let blend = 1.0 - (-(block.len() as f32) / (0.3 * self.samples_per_second)).exp();
+        let next = self.gain + (target - self.gain) * blend;
+        let step = (next - self.gain) / block.len() as f32;
+        for sample in block {
+            self.gain += step;
+            *sample = (*sample * self.gain).clamp(-1.0, 1.0);
+        }
+        self.gain = if (next - target).abs() < 0.0001 { target } else { next };
     }
 }
 

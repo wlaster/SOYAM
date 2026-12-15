@@ -11,6 +11,7 @@ void main() {
   ) async {
     const url = 'https://music.yandex.ru/album/76/track/32?utm_source=share';
     const results = SearchResultsDto(
+      linkedTrackId: '32',
       tracks: [
         SimpleTrackDto(
           id: '32:76',

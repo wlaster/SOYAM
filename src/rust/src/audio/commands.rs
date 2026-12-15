@@ -78,5 +78,6 @@ pub enum AudioMessage {
     ReloadCurrentTrack,
     TrackMetadataResolved(Track),
     TrackEnded,
+    Crossfade(u64),
     RecreateStream,
 }

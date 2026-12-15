@@ -1,6 +1,10 @@
 use crate::app::AppContext;
 use crate::audio::commands::AudioMessage;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+pub(crate) static CROSSFADE_SECONDS: AtomicU8 = AtomicU8::new(0);
+pub(crate) static NORMALIZATION: AtomicU8 = AtomicU8::new(0);
 
 pub(crate) fn parse_setting<T: serde::de::DeserializeOwned>(
     settings: &HashMap<String, String>,
@@ -17,23 +21,14 @@ pub async fn load_persisted_settings(ctx: &AppContext) {
         db.load_all_settings().await.unwrap_or_default()
     };
 
-    #[cfg(target_os = "android")]
-    {
-        // TODO: remove this. Temporary fix for users stuck with a low persisted
-        // volume from an old ducking bug — on Android there's no in-app slider to
-        // recover. Force the in-app volume to 100% on every launch and heal the
-        // stored value, then delete the cfg block once the bad value is flushed.
-        let _ = ctx.audio.tx.send(AudioMessage::SetVolume(100)).await;
-    }
-
-    #[cfg(not(target_os = "android"))]
-    {
-        let volume = parse_setting::<u8>(&settings, "volume").or(Some(100));
-
-        if let Some(volume) = volume {
-            let _ = ctx.audio.tx.send(AudioMessage::SetVolume(volume)).await;
-        }
-    }
+    CROSSFADE_SECONDS.store(parse_setting::<u8>(&settings, "crossfade_seconds").unwrap_or(0).min(12), Ordering::Relaxed);
+    NORMALIZATION.store(parse_setting::<u8>(&settings, "normalization").unwrap_or(0).min(3), Ordering::Relaxed);
+    *crate::storage::local::FILES.lock().await = parse_setting(&settings, "local_music_v1").unwrap_or_default();
+    let device = parse_setting::<String>(&settings, "audio_device").filter(|s| !s.is_empty());
+    ctx.audio.signals.selected_device.set(device.clone());
+    let volume = parse_setting::<u8>(&settings, &volume_key(device.as_deref()))
+        .or_else(|| parse_setting(&settings, "volume")).unwrap_or(100).min(100);
+    let _ = ctx.audio.tx.send(AudioMessage::SetVolume(volume)).await;
 
     if let Some(quality) =
         parse_setting::<crate::api::models::AudioQuality>(&settings, "audio_quality")
@@ -46,10 +41,7 @@ pub async fn load_persisted_settings(ctx: &AppContext) {
     let vibe_enabled = parse_setting::<bool>(&settings, "vibe_animation_enabled").unwrap_or(true);
     ctx.audio.signals.vibe_enabled.set(vibe_enabled);
 
-    if let Some(device) = parse_setting::<String>(&settings, "audio_device")
-        && !device.is_empty()
-    {
-        ctx.audio.signals.selected_device.set(Some(device));
+    if device.is_some() {
         let _ = ctx.audio.tx.send(AudioMessage::RecreateStream).await;
     }
 
@@ -120,5 +112,12 @@ mod adult_content_tests {
         assert!(is_adult_track(&track));
         track.content_warning = Some("clean".into());
         assert!(!is_adult_track(&track));
+    }
+}
+
+pub(crate) fn volume_key(device: Option<&str>) -> String {
+    match device {
+        Some(name) => format!("output_volume_named_{name}"),
+        None => "output_volume_default".into(),
     }
 }

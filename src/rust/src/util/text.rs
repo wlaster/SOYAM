@@ -51,3 +51,65 @@ pub(crate) fn cross_script_key(text: &str) -> String {
     }
     result
 }
+
+pub(crate) fn alternate_query(query: &str) -> Option<String> {
+    let lower = query.trim().to_lowercase();
+    if lower.chars().filter(|c| c.is_alphabetic()).count() < 2 || lower.contains("://") {
+        return None;
+    }
+    let result = if lower.chars().any(|c| matches!(c, 'а'..='я' | 'ё')) {
+        lower
+            .split_whitespace()
+            .map(cross_script_key)
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else if lower.is_ascii() {
+        let mut input = lower.as_str();
+        let mut output = String::new();
+        let pairs = [
+            ("shch", 'щ'),
+            ("sch", 'щ'),
+            ("zh", 'ж'),
+            ("ch", 'ч'),
+            ("sh", 'ш'),
+            ("kh", 'х'),
+            ("ts", 'ц'),
+            ("ya", 'я'),
+            ("yu", 'ю'),
+            ("yo", 'ё'),
+            ("iy", 'и' /* handled below */),
+        ];
+        while !input.is_empty() {
+            if let Some(&(prefix, c)) = pairs.iter().find(|(s, _)| input.starts_with(*s)) {
+                output.push(c);
+                if prefix == "iy" {
+                    output.push('й');
+                }
+                input = &input[prefix.len()..];
+            } else {
+                let c = input.as_bytes()[0] as char;
+                output.push(if c.is_ascii_lowercase() {
+                    "абцдефгхийклмнопкрстуввхыз"
+                        .chars()
+                        .nth((c as u8 - b'a') as usize)
+                        .unwrap_or(c)
+                } else {
+                    c
+                });
+                input = &input[1..];
+            }
+        }
+        output
+    } else {
+        return None;
+    };
+    (!result.trim().is_empty() && result != lower).then_some(result)
+}
+
+pub(crate) fn matches_query(text: &str, query: &str) -> bool {
+    if text.to_lowercase().contains(query) {
+        return true;
+    }
+    let key = cross_script_key(query);
+    !key.is_empty() && cross_script_key(text).contains(&key)
+}

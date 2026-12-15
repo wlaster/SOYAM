@@ -70,6 +70,7 @@ mod fetch_policy {
 
     pub(super) fn history_seeds(history: &HistoryState) -> Vec<String> {
         let mut seeds: Vec<_> = history.entries().rev()
+            .filter(|entry| !entry.id.starts_with("local-"))
             .filter_map(|entry| entry.track.as_ref())
             .take(MAX_HISTORY_SEEDS)
             .map(|track| match &track.album_id {

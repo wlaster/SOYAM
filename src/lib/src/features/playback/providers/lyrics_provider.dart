@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/utils/lru_map.dart';
@@ -72,7 +74,10 @@ const int _maxLyricsCacheSize = 20;
 /// inserts past capacity evict the least-recently-used track (see [LruMap]).
 final LruMap<String, FutureSignal<LyricsResult>> _lyricsCache = LruMap(
   maximumSize: _maxLyricsCacheSize,
+  onEvict: (key, _) => _retryTimers.remove(key)?.cancel(),
 );
+
+final _retryTimers = <String, Timer>{};
 
 /// Drops every cached lyrics fetch so the next [lyricsSignal] read refetches
 /// from Rust. Call this when the set of enabled lyrics providers changes —
@@ -95,7 +100,9 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
   final cacheKey = '$source|$trackId';
   final existing = _lyricsCache[cacheKey];
   if (existing != null) return existing;
-  final created = futureSignal<LyricsResult>(() async {
+  var retried = false;
+  late final FutureSignal<LyricsResult> created;
+  created = futureSignal<LyricsResult>(() async {
     final result = await runRustFetch(
       (ctx) => getLyrics(
         ctx: ctx,
@@ -104,7 +111,23 @@ FutureSignal<LyricsResult> lyricsSignal(String trackId) {
         fetchGeniusPage: loadGeniusPageInBrowser,
       ),
     );
-    if (result == null) return LyricsResult([], '');
+    if (result == null || result.lines.isEmpty) {
+      if (identical(_lyricsCache.peek(cacheKey), created)) {
+        _retryTimers.remove(cacheKey)?.cancel();
+        _retryTimers[cacheKey] = Timer(const Duration(minutes: 1), () {
+          _retryTimers.remove(cacheKey);
+          if (!identical(_lyricsCache.peek(cacheKey), created)) return;
+          if (retried) {
+            // Expire the second miss without polling an unavailable source.
+            _lyricsCache.remove(cacheKey);
+          } else {
+            retried = true;
+            unawaited(created.refresh());
+          }
+        });
+      }
+      return LyricsResult([], '');
+    }
     return LyricsResult(
       toLyricItems(result.lines),
       result.providerName,

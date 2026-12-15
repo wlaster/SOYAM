@@ -727,15 +727,16 @@ pub(crate) fn metadata_to_dto(
 /// liked stream and playlist details, so search/filter behaves identically
 /// in both paths. `query_lower` must already be lowercased (and non-empty).
 pub(crate) fn track_dto_matches_query(dto: &SimpleTrackDto, query_lower: &str) -> bool {
-    dto.title.to_lowercase().contains(query_lower)
+    use crate::util::text::matches_query;
+    matches_query(&dto.title, query_lower)
         || dto
             .artists
             .iter()
-            .any(|a| a.name.to_lowercase().contains(query_lower))
+            .any(|a| matches_query(&a.name, query_lower))
         || dto
             .album
             .as_ref()
-            .is_some_and(|a| a.to_lowercase().contains(query_lower))
+            .is_some_and(|a| matches_query(a, query_lower))
 }
 
 /// Unified track-DTO source: DB metadata first, missing ids topped up via

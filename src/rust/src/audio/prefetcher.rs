@@ -38,7 +38,7 @@ impl UrlPrefetcher {
                     let mut batch = Vec::new();
                     while batch.len() < URL_PREFETCH_BATCH_SIZE {
                         if let Some(id) = pending_ids.pop_front() {
-                            if url_cache.get(&id, api.get_quality()).is_none() {
+                            if !id.starts_with("local-") && url_cache.get(&id, api.get_quality()).is_none() {
                                 batch.push(id);
                             }
                         } else {

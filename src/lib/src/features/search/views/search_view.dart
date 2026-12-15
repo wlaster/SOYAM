@@ -27,33 +27,23 @@ class _SearchViewState extends State<SearchView> {
   final TextEditingController _controller = TextEditingController();
   final _scrollController = SmoothScrollController(debugLabel: 'search');
   EffectCleanup? _refreshSub;
+  EffectCleanup? _pasteSub;
   var _lastRefreshSeen = 0;
   String? _dismissedLink;
-
-  bool _isLinkedTrack(String query, SimpleTrackDto track) {
-    final trimmed = query.trim();
-    final url = Uri.tryParse(
-      trimmed.contains('://') ? trimmed : 'https://$trimmed',
-    );
-    if (url == null ||
-        url.scheme != 'https' ||
-        !const {'music.yandex.ru', 'music.yandex.com'}.contains(url.host)) {
-      return false;
-    }
-    final path = url.pathSegments
-        .where((segment) => segment.isNotEmpty)
-        .toList();
-    return switch (path) {
-      ['track', final id] ||
-      ['album', _, 'track', final id] => track.id.split(':').first == id,
-      _ => false,
-    };
-  }
 
   @override
   void initState() {
     super.initState();
     _controller.text = searchQuerySignal.value;
+    _pasteSub = pastedLinkSignal.subscribe((_) {
+      final text = searchQuerySignal.peek();
+      if (text.isEmpty || !mounted) return;
+      setState(() => _dismissedLink = null);
+      _controller.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    });
     _lastRefreshSeen = refreshRequestSignal.peek();
     _refreshSub = refreshRequestSignal.subscribe((count) {
       if (count == _lastRefreshSeen) return;
@@ -67,6 +57,7 @@ class _SearchViewState extends State<SearchView> {
   @override
   void dispose() {
     _refreshSub?.call();
+    _pasteSub?.call();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -198,7 +189,7 @@ class _SearchViewState extends State<SearchView> {
                     highlightedTrackId:
                         _dismissedLink != query &&
                             results.tracks.length == 1 &&
-                            _isLinkedTrack(query, results.tracks.single)
+                            results.linkedTrackId != null
                         ? results.tracks.single.id
                         : null,
                     onDismissHighlight: () =>

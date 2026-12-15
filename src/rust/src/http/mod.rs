@@ -507,7 +507,9 @@ impl ApiService {
         preferred_codec: Option<&str>,
     ) -> Result<(String, String)> {
         let mut opts = GetFileInfoOptions::new(track_id.clone()).quality(Self::map_quality(quality));
-        if let Some(codec) = preferred_codec.and_then(Self::codec_by_name) {
+        if preferred_codec == Some("flac") {
+            opts = opts.codecs([Codec::Flac, Codec::FlacMp4]);
+        } else if let Some(codec) = preferred_codec.and_then(Self::codec_by_name) {
             opts = opts.codecs([codec]);
         }
 
@@ -574,6 +576,27 @@ impl ApiService {
     pub async fn fetch_track_url(&self, track_id: String) -> Result<(String, String)> {
         self.fetch_track_url_with_codec(track_id, self.get_quality(), None)
             .await
+    }
+
+    pub async fn fetch_file_in_format(&self, track_id: String, format: &str) -> Result<(String, String)> {
+        if format == "auto" {
+            return self.fetch_track_url_for_download(track_id).await;
+        }
+        if format == "mp3" {
+            if let Ok((url, codec)) = self
+                .fetch_track_url_with_codec(track_id.clone(), AudioQuality::High, Some("mp3"))
+                .await
+                && codec == "mp3"
+            {
+                return Ok((url, codec));
+            }
+            return self.fetch_legacy_mp3_url(track_id).await;
+        }
+        let (url, codec) = self.fetch_track_url_with_codec(track_id, AudioQuality::High, Some("flac")).await?;
+        if !codec.contains("flac") {
+            return Err("FLAC для этого трека недоступен".into());
+        }
+        Ok((url, codec))
     }
 
     pub async fn fetch_track_url_for_download(&self, track_id: String) -> Result<(String, String)> {

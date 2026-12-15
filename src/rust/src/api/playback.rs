@@ -10,6 +10,7 @@ pub(crate) fn get_playback_state_internal<S: std::hash::BuildHasher>(
 ) -> PlaybackState {
     let current_track = signals.current_track.get();
     PlaybackState {
+        selected_device: signals.selected_device.get(),
         is_playing: signals.is_playing.get(),
         is_buffering: signals.is_buffering.get(),
         volume: signals.volume.get(),
