@@ -11,6 +11,7 @@ import 'package:yayma/src/features/core/views/layout/mobile_mini_player.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/hover_scale.dart';
+import 'package:yayma/src/features/core/views/widgets/playback_feedback.dart';
 import 'package:yayma/src/features/core/views/widgets/quality_selector.dart';
 import 'package:yayma/src/features/core/views/widgets/track_actions_button.dart';
 import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
@@ -225,7 +226,8 @@ class _TrackInfoState extends State<_TrackInfo> {
                                   child: ValueListenableBuilder<bool>(
                                     valueListenable: _isTitleHovered,
                                     builder: (context, hovered, _) {
-                                      return GestureDetector(
+                                      return HoldHighlight(
+                                        key: ValueKey(meta.title),
                                         onLongPress: () =>
                                             copyTrackText(meta.title),
                                         onTap: () {

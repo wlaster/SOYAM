@@ -9,9 +9,11 @@ class AppNotification {
   final String message;
   final AppNotificationLevel level;
   final DateTime timestamp;
+  final bool brief;
 
   AppNotification({
     required this.message,
+    this.brief = false,
     this.level = AppNotificationLevel.error,
   }) : timestamp = DateTime.now();
 
@@ -41,9 +43,10 @@ void showAppWarning(String message) {
   );
 }
 
-void showAppSuccess(String message) {
+void showAppSuccess(String message, {bool brief = false}) {
   appNotificationSignal.value = AppNotification(
     message: message,
+    brief: brief,
     level: AppNotificationLevel.success,
   );
 }
@@ -97,15 +100,18 @@ class _GlobalNotificationListenerState extends State<GlobalNotificationListener>
         if (!mounted) return;
         unawaited(_showNotification(notif));
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     });
   }
 
   Future<void> _showNotification(AppNotification notif) async {
     if (_disposed) return;
-    // Drop while one is visible/animating: notifications are transient,
-    // no backlog.
-    if (_controller.isAnimating || _currentNotification != null) return;
+    // A fast download can finish before its start banner fades out.
+    final replaceSuccess =
+        notif.brief && _currentNotification?.level == AppNotificationLevel.success;
+    if (_currentNotification != null && !replaceSuccess) return;
 
+    _hideTimer?.cancel();
     final token = ++_showToken;
     if (!mounted || _disposed) return;
     setState(() {
@@ -113,11 +119,16 @@ class _GlobalNotificationListenerState extends State<GlobalNotificationListener>
     });
 
     if (!mounted || _disposed) return;
-    await _controller.forward();
-    if (!mounted || _disposed || token != _showToken) return;
+    if (!_controller.isCompleted) {
+      try {
+        await _controller.forward().orCancel;
+      } on TickerCanceled {
+        return;
+      }
+      if (!mounted || _disposed || token != _showToken) return;
+    }
 
-    _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 4), () {
+    _hideTimer = Timer(Duration(seconds: notif.brief ? 3 : 4), () {
       if (!mounted || _disposed || token != _showToken) return;
       unawaited(_hide(token));
     });
@@ -125,7 +136,11 @@ class _GlobalNotificationListenerState extends State<GlobalNotificationListener>
 
   Future<void> _hide(int token) async {
     if (!mounted || _disposed || token != _showToken) return;
-    await _controller.reverse();
+    try {
+      await _controller.reverse().orCancel;
+    } on TickerCanceled {
+      return;
+    }
     if (!mounted || _disposed || token != _showToken) return;
     setState(() {
       _currentNotification = null;

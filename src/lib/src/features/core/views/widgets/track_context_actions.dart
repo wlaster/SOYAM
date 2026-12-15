@@ -269,9 +269,8 @@ class TrackContextActions {
       if (mode == DownloadMode.cache) {
         showAppSuccess('Трек скачан');
         unawaited(refreshDownloadedTracks());
-      } else {
-        final path = paths.isEmpty ? '' : paths.first;
-        showAppSuccess('Трек сохранен: $path');
+      } else if (paths.isNotEmpty && paths.first.isNotEmpty) {
+        showAppSuccess('Трек сохранён в файл: ${paths.first}', brief: true);
       }
     } on Object catch (e) {
       showAppError('Ошибка: $e');

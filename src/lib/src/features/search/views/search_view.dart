@@ -115,6 +115,25 @@ class _SearchViewState extends State<SearchView> {
                           context,
                         ).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
                       ),
+                      suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _controller,
+                        builder: (context, value, _) => value.text.isEmpty
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: EdgeInsets.only(
+                                  right: isNarrow ? 0 : 8,
+                                ),
+                                child: IconButton(
+                                  tooltip: 'Очистить поиск',
+                                  icon: const Icon(Icons.clear),
+                                  onPressed: () {
+                                    _controller.clear();
+                                    _dismissedLink = null;
+                                    setSearchQuery('', immediate: true);
+                                  },
+                                ),
+                              ),
+                      ),
                       prefixIcon: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: isNarrow ? 12 : 16,

@@ -9,6 +9,7 @@ import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
+import 'package:yayma/src/features/core/views/widgets/playback_feedback.dart';
 import 'package:yayma/src/features/core/views/widgets/progress_appearance_slider.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
@@ -545,25 +546,29 @@ class _CommonVolumeSliderState extends State<CommonVolumeSlider> {
             child: Stack(
               clipBehavior: Clip.none,
               children: [
-                M3ESlider(
-                  value: displayVolume.clamp(0, 100),
-                  max: 100,
-                  label: _showLabel ? '${displayVolume.round()}' : null,
-                  decoration: expressSliderDecoration(
-                    activeColor: activeColor,
-                    inactiveColor: Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: 0.15),
+                VolumeTransition(
+                  volume: displayVolume.clamp(0, 100),
+                  interactive: _dragVolume != null || wheelVolume != null,
+                  builder: (value) => M3ESlider(
+                    value: value,
+                    max: 100,
+                    label: _showLabel ? '${displayVolume.round()}' : null,
+                    decoration: expressSliderDecoration(
+                      activeColor: activeColor,
+                      inactiveColor: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.15),
+                    ),
+                    onChangeStart: (value) {
+                      _VolumeScrollScope.clear(context);
+                      _showVolume(value);
+                    },
+                    onChanged: (val) {
+                      if (_dragVolume != val) _showVolume(val);
+                      unawaited(PlaybackController.changeVolume(val.round()));
+                    },
+                    onChangeEnd: (_) => _finishDrag(),
                   ),
-                  onChangeStart: (value) {
-                    _VolumeScrollScope.clear(context);
-                    _showVolume(value);
-                  },
-                  onChanged: (val) {
-                    if (_dragVolume != val) _showVolume(val);
-                    unawaited(PlaybackController.changeVolume(val.round()));
-                  },
-                  onChangeEnd: (_) => _finishDrag(),
                 ),
                 if (wheelVolume != null && _dragVolume == null)
                   Positioned(

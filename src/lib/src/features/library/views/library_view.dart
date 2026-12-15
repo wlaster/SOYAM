@@ -447,6 +447,12 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                         hintStyle: TextStyle(
                           color: cs.onSurface.withValues(alpha: 0.24),
                         ),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 56,
+                        ),
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 56,
+                        ),
                         prefixIcon: Icon(
                           Icons.search,
                           color: cs.onSurface.withValues(alpha: 0.38),

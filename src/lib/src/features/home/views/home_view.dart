@@ -7,6 +7,7 @@ import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/home_cover_widget.dart';
 import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
+import 'package:yayma/src/features/core/views/widgets/playback_feedback.dart';
 import 'package:yayma/src/features/core/views/widgets/quality_selector.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
@@ -282,7 +283,10 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                               child: ValueListenableBuilder<bool>(
                                 valueListenable: _isTitleHovered,
                                 builder: (context, hovered, _) {
-                                  return GestureDetector(
+                                  return HoldHighlight(
+                                    key: ValueKey(meta.title),
+                                    onLongPress: () =>
+                                        copyTrackText(meta.title),
                                     onTap: () {
                                       if (meta.albumId != null) {
                                         navigateTo(
@@ -344,6 +348,7 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                     ),
                     const SizedBox(height: 8),
                     ArtistNamesWidget(
+                      onArtistLongPress: copyTrackText,
                       artists: meta.artists,
                       fontSize: widget.small
                           ? (widget.isNarrow ? 12 : 16)

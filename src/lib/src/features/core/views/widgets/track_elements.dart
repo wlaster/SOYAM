@@ -3,13 +3,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unicode;
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
+import 'package:yayma/src/features/core/views/widgets/playback_feedback.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
 Future<void> copyTrackText(String text) async {
-  await Clipboard.setData(ClipboardData(text: text));
-  showAppSuccess('Текст скопирован');
+  final plainText = unicode.nfkc(text).replaceAll(RegExp('[\u200B\uFEFF]'), '');
+  await Clipboard.setData(ClipboardData(text: plainText));
+  showAppSuccess('Текст скопирован', brief: true);
 }
 
 class TrackVersionWidget extends StatelessWidget {
@@ -183,8 +186,8 @@ class _SingleArtistNameState extends State<_SingleArtistName> {
       cursor: widget.onTap != null
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: HoldHighlight(
+        key: ValueKey(widget.artist.name),
         onTap: widget.onTap,
         onLongPress: widget.onLongPress == null
             ? null
