@@ -129,15 +129,37 @@ impl AudioController {
             let mut buffering_duration = std::time::Duration::ZERO;
             let check_interval = std::time::Duration::from_millis(125);
             let mut requested = None;
+            let mut warmed = None;
 
             loop {
-                tokio::time::sleep(check_interval).await;
+                let mut delay = check_interval;
+                let window = controller.transition_window();
+                if window > 0 && signals.is_playing.get() && !signals.is_buffering.get() {
+                    let left = signals.duration_ms.get().saturating_sub(engine.pos().as_millis() as u64);
+                    let until = left.saturating_sub(window);
+                    let generation = controller.playback_generation.load(Ordering::SeqCst);
+                    if until <= 5000 && warmed != Some(generation) {
+                        let queue = signals.queue.get();
+                        let next = queue.get(signals.queue_index.get() + 1).or_else(|| {
+                            (signals.repeat_mode.get() == crate::audio::enums::RepeatMode::All)
+                                .then(|| queue.front()).flatten()
+                        });
+                        if let Some(track) = next {
+                            controller.stream_manager.prewarm(track.clone());
+                            warmed = Some(generation);
+                        }
+                    }
+                    if until > 0 {
+                        delay = delay.min(std::time::Duration::from_millis(until.max(5)));
+                    }
+                }
+                tokio::time::sleep(delay).await;
 
                 let is_playing = signals.is_playing.get();
                 let is_buffering = signals.is_buffering.get();
 
                 if is_playing && is_buffering {
-                    buffering_duration += check_interval;
+                    buffering_duration += delay;
                     if buffering_duration >= std::time::Duration::from_secs(15) {
                         error_sink("Buffering timed out after 15s, playback paused".to_string());
                         controller.pause().await;
@@ -250,11 +272,18 @@ impl AudioController {
         self.engine.recreate(device_name)
     }
 
-    pub(crate) fn transition_due(&self, generation: u64) -> bool {
+    fn transition_window(&self) -> u64 {
         let ms = u64::from(crate::app::settings::CROSSFADE_SECONDS.load(Ordering::Relaxed)) * 1000;
+        if self.signals.repeat_mode.get() == crate::audio::enums::RepeatMode::Single {
+            return 0;
+        }
+        ms.min(self.signals.duration_ms.get() / 2)
+    }
+
+    pub(crate) fn transition_due(&self, generation: u64) -> bool {
+        let ms = self.transition_window();
         if ms == 0 || self.playback_generation.load(Ordering::SeqCst) != generation
             || !self.signals.is_playing.get() || self.signals.is_buffering.get()
-            || self.signals.repeat_mode.get() == crate::audio::enums::RepeatMode::Single
             || self.engine.is_empty() {
             return false;
         }
@@ -265,7 +294,7 @@ impl AudioController {
         }
         let duration = self.signals.duration_ms.get();
         let left = duration.saturating_sub(self.engine.pos().as_millis() as u64);
-        left > 0 && left <= ms.min(duration / 2)
+        left > 0 && left <= ms
     }
 
     pub(crate) async fn play_track(

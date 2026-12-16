@@ -1,6 +1,7 @@
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/playback_feedback.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
@@ -87,6 +88,9 @@ class MiniTrackTextInfo extends StatelessWidget {
                 Flexible(
                   child: HoldHighlight(
                     key: ValueKey(meta.title),
+                    onTap: meta.albumId == null
+                        ? null
+                        : () => openTrackAlbum(meta.albumId, meta.id),
                     onLongPress: copyOnLongPress
                         ? () => copyTrackText(meta.title)
                         : null,

@@ -243,6 +243,8 @@ class _LibraryViewState extends State<LibraryView>
               ),
             ),
             splashBorderRadius: BorderRadius.circular(12),
+            labelStyle: Theme.of(context).textTheme.titleSmall,
+            unselectedLabelStyle: Theme.of(context).textTheme.titleSmall,
             labelColor: Theme.of(context).colorScheme.onSurface,
             unselectedLabelColor: Theme.of(
               context,
@@ -661,7 +663,7 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                             ),
                             onTitleTap: () {
                               if (track.albumId != null) {
-                                navigateTo(AppSection.album, track.albumId);
+                                openTrackAlbum(track.albumId, track.id);
                               }
                             },
                           );
@@ -1236,6 +1238,9 @@ class _DislikedTracksTab extends StatelessWidget {
             leading: AppCover(coverUrl: track.coverUrl),
             durationMs: track.durationMs,
             isLiked: track.isLiked,
+            onTitleTap: track.albumId == null
+                ? null
+                : () => openTrackAlbum(track.albumId, track.id),
             trailing: IconButton(
               tooltip: 'Снять дизлайк',
               icon: const Icon(Icons.heart_broken_rounded),

@@ -82,6 +82,23 @@ final FlutterComputed<NavState> currentNavStateSignal = computed(
   options: const ComputedOptions(name: 'currentNavStateSignal'),
 );
 
+typedef AlbumTarget = ({NavState page, String track, int serial});
+final FlutterSignal<AlbumTarget?> albumTargetSignal = signal<AlbumTarget?>(
+  null,
+);
+int _albumSerial = 0;
+
+void openTrackAlbum(String? albumId, String? trackId) {
+  if (albumId == null) return;
+  navigateTo(AppSection.album, albumId);
+  if (trackId == null) return;
+  albumTargetSignal.value = (
+    page: currentNavStateSignal.peek(),
+    track: trackId.split(':').first,
+    serial: ++_albumSerial,
+  );
+}
+
 /// Navigates to a new page
 void navigateTo(AppSection section, [String? id]) {
   final newState = NavState(section, id);

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
+import 'package:yayma/src/features/core/utils/search_terms.dart';
 
 class AppContextMenuItem<T> {
   final T? value;
@@ -262,11 +263,11 @@ class _SearchableSubmenuState<T> extends State<_SearchableSubmenu<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final variants = searchTerms(_query);
     final filtered = widget.items
         .where(
           (item) =>
-              !item.pinned &&
-              item.label.toLowerCase().contains(_query.trim().toLowerCase()),
+              !item.pinned && variants.any(item.label.toLowerCase().contains),
         )
         .toList();
     final parent = widget.parentMenuContext.findRenderObject();

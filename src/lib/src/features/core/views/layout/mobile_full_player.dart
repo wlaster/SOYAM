@@ -275,9 +275,10 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
   void _onCoverDragCancel() => _swipe.onDragCancel();
 
   void _openAlbum(String albumId) {
+    final trackId = currentTrackIdSignal.peek();
     unawaited(
       _dismiss().then((_) {
-        navigateTo(AppSection.album, albumId);
+        openTrackAlbum(albumId, trackId);
       }),
     );
   }

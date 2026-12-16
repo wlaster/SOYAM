@@ -232,9 +232,9 @@ class _TrackInfoState extends State<_TrackInfo> {
                                             copyTrackText(meta.title),
                                         onTap: () {
                                           if (meta.albumId != null) {
-                                            navigateTo(
-                                              AppSection.album,
+                                            openTrackAlbum(
                                               meta.albumId,
+                                              trackId,
                                             );
                                           }
                                         },

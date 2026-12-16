@@ -159,13 +159,13 @@ pub async fn search(ctx: &AppContext, query: String) -> Option<SearchResultsDto>
             playlists: vec![],
         });
     }
-    let alternate = crate::util::text::alternate_query(&query);
-    let (primary, extra) = tokio::join!(ctx.core.api.search(&query), async {
-        let alternate = alternate?;
-        tokio::time::timeout(Duration::from_millis(1500), ctx.core.api.search(&alternate))
+    let variants = crate::util::text::search_variants(&query);
+    let extras = variants.iter().skip(1).map(|term| async move {
+        tokio::time::timeout(Duration::from_millis(1500), ctx.core.api.search(term))
             .await.ok()?.ok()
     });
-    let mut results = primary.ok().into_iter().chain(extra).map(|results| SearchResultsDto {
+    let (primary, extra) = tokio::join!(ctx.core.api.search(&query), futures::future::join_all(extras));
+    let mut results = primary.ok().into_iter().chain(extra.into_iter().flatten()).map(|results| SearchResultsDto {
         linked_track_id: None,
         tracks: map_results!(results.tracks, |t| {
             SimpleTrackDto::from_yandex(&t, &liked, &disliked)
@@ -175,7 +175,7 @@ pub async fn search(ctx: &AppContext, query: String) -> Option<SearchResultsDto>
         playlists: map_results!(results.playlists, SimplePlaylistDto::from_yandex),
     });
     let mut combined = results.next()?;
-    if let Some(extra) = results.next() {
+    for extra in results {
         for t in extra.tracks {
             if !combined.tracks.iter().any(|item| item.id == t.id) { combined.tracks.push(t); }
         }
@@ -190,6 +190,13 @@ pub async fn search(ctx: &AppContext, query: String) -> Option<SearchResultsDto>
                 combined.playlists.push(p);
             }
         }
+    }
+    if variants.len() > 1 {
+        let rank = |s: &str| variants.iter().position(|v| v == &s.to_lowercase()).unwrap_or(variants.len());
+        combined.tracks.sort_by_key(|t| rank(&t.title));
+        combined.artists.sort_by_key(|a| rank(&a.name));
+        combined.albums.sort_by_key(|a| rank(&a.title));
+        combined.playlists.sort_by_key(|p| rank(&p.title));
     }
     Some(combined)
 }
@@ -672,7 +679,8 @@ pub async fn get_playlist_details(
         .filter(|q| !q.trim().is_empty())
         .map(|q| q.to_lowercase())
     {
-        mapped_tracks.retain(|d| crate::api::library::track_dto_matches_query(d, &q));
+        let variants = crate::util::text::search_variants(&q);
+        mapped_tracks.retain(|d| variants.iter().any(|term| crate::api::library::track_dto_matches_query(d, term)));
     }
 
     let mut dto = PlaylistDetailsDto::from_yandex(playlist);
@@ -1126,4 +1134,9 @@ pub async fn local_music(ctx: &AppContext, paths: Vec<String>, remove: Option<St
 
 pub async fn is_track_link(query: String) -> bool {
     linked_track_id(&query).is_some()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn search_variants(query: String) -> Vec<String> {
+    crate::util::text::search_variants(&query)
 }

@@ -5,6 +5,7 @@ import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
+import 'package:yayma/src/features/core/utils/search_terms.dart';
 import 'package:yayma/src/rust/api/content.dart';
 import 'package:yayma/src/rust/api/library.dart';
 import 'package:yayma/src/rust/api/models.dart';
@@ -494,7 +495,8 @@ bool applyLikeOptimistic({
   _likedFullCache.insert(0, normalized);
   // Respect an active search filter: don't leak non-matching tracks into it.
   final query = librarySearchQuerySignal.value.trim().toLowerCase();
-  if (query.isEmpty || _likedTrackMatchesQuery(normalized, query)) {
+  if (query.isEmpty ||
+      searchTerms(query).any((q) => _likedTrackMatchesQuery(normalized, q))) {
     likedTracksSignal.value = [
       normalized,
       ...likedTracksSignal.value.where((t) => t.id != baseId),
@@ -530,9 +532,9 @@ bool filterLikedTracksLocally(String query) {
   unawaited(oldSub?.cancel());
   _resetLikedAccum();
   isLibraryLoadingSignal.value = false;
-  final q = query.toLowerCase();
+  final variants = searchTerms(query);
   likedTracksSignal.value = _likedFullCache
-      .where((t) => _likedTrackMatchesQuery(t, q))
+      .where((t) => variants.any((q) => _likedTrackMatchesQuery(t, q)))
       .toList();
   return true;
 }

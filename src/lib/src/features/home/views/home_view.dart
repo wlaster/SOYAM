@@ -51,7 +51,8 @@ class HomeView extends StatelessWidget {
             final isNarrow = context.isNarrow;
             final narrowContentWidth = (width - 48).clamp(0.0, double.infinity);
 
-            final headerMaxWidth = (width - 48).clamp(320.0, 1400.0);
+            // Keep the fitted player's reference width independent of metadata.
+            final playerWidth = (width - 48).clamp(760.0, 1400.0);
 
             return Stack(
               children: [
@@ -106,30 +107,33 @@ class HomeView extends StatelessWidget {
                                   )
                                 : FittedBox(
                                     fit: BoxFit.scaleDown,
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const HomeCoverWidget(),
-                                        SizedBox(height: verticalSpacing),
-                                        _HomeTrackHeader(
-                                          small: height < 750,
-                                          maxWidth: headerMaxWidth,
-                                        ),
-                                        SizedBox(height: trackHeaderSpacing),
-                                        const SizedBox(
-                                          width: 500,
-                                          child: CommonProgressSlider(
-                                            maxWidth: 500,
+                                    child: SizedBox(
+                                      width: playerWidth,
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const HomeCoverWidget(),
+                                          SizedBox(height: verticalSpacing),
+                                          _HomeTrackHeader(
+                                            small: height < 750,
+                                            maxWidth: playerWidth,
                                           ),
-                                        ),
-                                        SizedBox(height: controlsSpacing),
-                                        _HomeMainControls(
-                                          showLyrics: showLyrics,
-                                          small: height < 750,
-                                        ),
-                                      ],
+                                          SizedBox(height: trackHeaderSpacing),
+                                          const SizedBox(
+                                            width: 500,
+                                            child: CommonProgressSlider(
+                                              maxWidth: 500,
+                                            ),
+                                          ),
+                                          SizedBox(height: controlsSpacing),
+                                          _HomeMainControls(
+                                            showLyrics: showLyrics,
+                                            small: height < 750,
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                           ),
@@ -248,7 +252,10 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
 
         final trackId = meta.id;
         return ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: widget.maxWidth),
+          constraints: BoxConstraints(
+            maxWidth: widget.maxWidth,
+            minHeight: widget.isNarrow ? 56 : 68,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -289,10 +296,7 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                                         copyTrackText(meta.title),
                                     onTap: () {
                                       if (meta.albumId != null) {
-                                        navigateTo(
-                                          AppSection.album,
-                                          meta.albumId,
-                                        );
+                                        openTrackAlbum(meta.albumId, trackId);
                                       }
                                     },
                                     child: Tooltip(
@@ -350,6 +354,7 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                     ArtistNamesWidget(
                       onArtistLongPress: copyTrackText,
                       artists: meta.artists,
+                      maxLines: 1,
                       fontSize: widget.small
                           ? (widget.isNarrow ? 12 : 16)
                           : (widget.isNarrow ? 14 : 22),

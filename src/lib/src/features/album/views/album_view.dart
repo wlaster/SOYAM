@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show RenderSliverMultiBoxAdaptor;
 import 'package:flutter/services.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,7 +29,77 @@ class AlbumView extends StatefulWidget {
   State<AlbumView> createState() => _AlbumViewState();
 }
 
-class _AlbumViewState extends State<AlbumView> {
+class _AlbumViewState extends State<AlbumView>
+    with SingleTickerProviderStateMixin {
+  final _scroll = ScrollController();
+  final GlobalKey _listKey = GlobalKey();
+  final GlobalKey _rowKey = GlobalKey();
+  late final _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 3),
+  );
+  int _serial = 0;
+  int _targetIndex = -1;
+
+  void _scheduleTarget(AlbumDetailsDto album, AlbumTarget? request) {
+    if (request == null ||
+        request.serial == _serial ||
+        request.page.id != widget.albumId ||
+        !identical(currentNavStateSignal.peek(), request.page) ||
+        !TabVisibility.of(context)) {
+      return;
+    }
+    _serial = request.serial;
+    _targetIndex = album.tracks.indexWhere(
+      (track) => track.id.split(':').first == request.track,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _serial != request.serial || !_scroll.hasClients) return;
+      if (albumTargetSignal.peek()?.serial == request.serial) {
+        albumTargetSignal.value = null;
+      }
+      _pulse.reset();
+      if (_targetIndex < 0) return;
+      // Distant rows in a lazy sliver have no BuildContext yet.
+      for (
+        var attempt = 0;
+        attempt < 4 && _rowKey.currentContext == null;
+        attempt++
+      ) {
+        final list =
+            _listKey.currentContext?.findRenderObject()
+                as RenderSliverMultiBoxAdaptor?;
+        final first = list?.firstChild;
+        if (list == null) return;
+        final position = _scroll.position;
+        final offset = first == null
+            ? list.constraints.precedingScrollExtent
+            : list.constraints.precedingScrollExtent +
+                  (list.childScrollOffset(first) ?? 0) +
+                  (_targetIndex - list.indexOf(first)) * first.size.height -
+                  position.viewportDimension * .4;
+        _scroll.jumpTo(offset.clamp(0.0, position.maxScrollExtent));
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || _serial != request.serial || !_scroll.hasClients) {
+          return;
+        }
+      }
+      final row = _rowKey.currentContext;
+      if (row == null || !row.mounted) return;
+      await _scroll.position.ensureVisible(
+        row.findRenderObject()!,
+        alignment: .42,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+      if (mounted &&
+          _serial == request.serial &&
+          identical(currentNavStateSignal.peek(), request.page)) {
+        _pulse.forward(from: 0);
+      }
+    });
+  }
+
   late final FutureSignal<AlbumDetailsDto?> _albumAsync;
   final FlutterSignal<bool> _isDownloadingAlbum = signal(false);
   EffectCleanup? _refreshSub;
@@ -59,6 +131,8 @@ class _AlbumViewState extends State<AlbumView> {
 
   @override
   void dispose() {
+    _pulse.dispose();
+    _scroll.dispose();
     _refreshSub?.call();
     super.dispose();
   }
@@ -164,12 +238,14 @@ class _AlbumViewState extends State<AlbumView> {
     return SignalBuilder(
       builder: (context) {
         // No subscription while the screen is hidden.
+        final target = visibleSignal(context, albumTargetSignal);
         return CommonAsyncView<AlbumDetailsDto?>(
           state: visibleSignal(context, _albumAsync),
           isEmpty: (album) => album == null,
           empty: const Center(child: Text('Альбом не найден')),
           builder: (context, album) {
             final albumData = album!;
+            _scheduleTarget(albumData, target);
             return SignalBuilder(
               builder: (context) {
                 final cs = Theme.of(context).colorScheme;
@@ -279,6 +355,7 @@ class _AlbumViewState extends State<AlbumView> {
                 ];
 
                 return CommonDetailSliverLayout(
+                  controller: _scroll,
                   onRefresh: _handleRefresh,
                   header: CommonDetailHeader(
                     type: 'Альбом',
@@ -315,6 +392,7 @@ class _AlbumViewState extends State<AlbumView> {
                   ),
                   slivers: [
                     AppSliverTrackList(
+                      key: _listKey,
                       itemCount: albumData.tracks.length,
                       addAutomaticKeepAlives: false,
                       padding: EdgeInsets.symmetric(
@@ -323,7 +401,7 @@ class _AlbumViewState extends State<AlbumView> {
                       ),
                       itemBuilder: (context, index) {
                         final track = albumData.tracks[index];
-                        return CommonTrackTile(
+                        final tile = CommonTrackTile(
                           trackId: track.id,
                           isDisliked: track.isDisliked,
                           isExplicit: track.isExplicit,
@@ -353,8 +431,23 @@ class _AlbumViewState extends State<AlbumView> {
                             track.id,
                             collectionKey: 'album:${albumData.id}',
                           ),
-                          onTitleTap: () =>
-                              navigateTo(AppSection.album, albumData.id),
+                        );
+                        if (index != _targetIndex) return tile;
+                        return AnimatedBuilder(
+                          key: _rowKey,
+                          animation: _pulse,
+                          child: tile,
+                          builder: (context, child) => DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: cs.primary.withValues(
+                                alpha:
+                                    .28 *
+                                    math.sin(_pulse.value * math.pi * 3).abs(),
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: child,
+                          ),
                         );
                       },
                     ),

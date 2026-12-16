@@ -113,3 +113,25 @@ pub(crate) fn matches_query(text: &str, query: &str) -> bool {
     let key = cross_script_key(query);
     !key.is_empty() && cross_script_key(text).contains(&key)
 }
+
+pub(crate) fn search_variants(query: &str) -> Vec<String> {
+    let query = query.trim().to_lowercase();
+    let mut variants = vec![query.clone()];
+    if query.contains("://") || query.starts_with("music.yandex.") || query.is_empty() {
+        return variants;
+    }
+    const EN: &str = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+    const RU: &str = "ёйцукенгшщзхъфывапролджэячсмитьбю.";
+    let (from, to) = if query.chars().any(|c| matches!(c, 'а'..='я' | 'ё')) {
+        (RU, EN)
+    } else {
+        (EN, RU)
+    };
+    let corrected = query.chars().map(|c| {
+        from.chars().zip(to.chars()).find(|(key, _)| *key == c).map_or(c, |(_, mapped)| mapped)
+    }).collect::<String>();
+    for value in Some(corrected).into_iter().chain(alternate_query(&query)) {
+        if !value.is_empty() && !variants.contains(&value) { variants.push(value); }
+    }
+    variants
+}

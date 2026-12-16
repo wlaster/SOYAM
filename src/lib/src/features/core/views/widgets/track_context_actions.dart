@@ -91,6 +91,9 @@ class TrackContextActions {
     await showTrackContextSheet(
       context,
       header: TrackContextSheetHeader(
+        onTitleTap: albumId == null
+            ? null
+            : () => openTrackAlbum(albumId, trackId),
         title: title,
         version: version,
         artists: artists,
@@ -209,7 +212,7 @@ class TrackContextActions {
         await PlaybackController.toggleLike(trackId: trackId);
       case 'go_to_album':
         if (albumId != null) {
-          navigateTo(AppSection.album, albumId);
+          openTrackAlbum(albumId, trackId);
         }
       case 'lyrics':
         LyricsReaderDialog.show(context, trackId, title);

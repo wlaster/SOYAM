@@ -872,7 +872,7 @@ pub async fn liked_tracks_stream(
     let query_lower = query
         .as_ref()
         .filter(|q| !q.trim().is_empty())
-        .map(|q| q.to_lowercase());
+        .map(|q| crate::util::text::search_variants(q));
 
     // Last sequence actually sent (unfiltered path only). `library_changed`
     // fires on any library mutation (playlists, albums, ...), so skip the
@@ -959,7 +959,7 @@ pub async fn liked_tracks_stream(
             for dto in all_dtos.into_iter().filter(|d| {
                 query_lower
                     .as_ref()
-                    .is_none_or(|q| track_dto_matches_query(d, q))
+                    .is_none_or(|variants| variants.iter().any(|q| track_dto_matches_query(d, q)))
             }) {
                 dtos.push(dto);
 

@@ -457,12 +457,11 @@ class _TrackSearchTile extends StatelessWidget {
       durationMs: track.durationMs,
       isLiked: track.isLiked,
       onTap: play,
-      onTitleTap: dismissHighlight != null
+      onTitleTap: track.albumId == null
           ? play
           : () {
-              if (track.albumId != null) {
-                navigateTo(AppSection.album, track.albumId);
-              }
+              dismissHighlight?.call();
+              openTrackAlbum(track.albumId, track.id);
             },
     );
   }

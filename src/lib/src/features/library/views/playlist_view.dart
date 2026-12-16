@@ -663,7 +663,7 @@ class _TrackTile extends StatelessWidget {
       ),
       onTitleTap: () {
         if (track.albumId != null) {
-          navigateTo(AppSection.album, track.albumId);
+          openTrackAlbum(track.albumId, track.id);
         }
       },
     );

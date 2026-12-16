@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/features/core/utils/search_terms.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -651,12 +652,15 @@ class _AllStationsSheetState extends State<_AllStationsSheet> {
         final query = _searchQuery().toLowerCase();
 
         if (query.isNotEmpty) {
+          final variants = searchTerms(query);
           cats = cats
               .map(
                 (cat) => StationCategoryDto(
                   title: cat.title,
                   items: cat.items
-                      .where((i) => i.label.toLowerCase().contains(query))
+                      .where(
+                        (i) => variants.any(i.label.toLowerCase().contains),
+                      )
                       .toList(),
                 ),
               )

@@ -14,6 +14,7 @@ import 'package:yayma/src/rust/api/models.dart';
 
 /// Header data of the track context menu.
 class TrackContextSheetHeader {
+  final VoidCallback? onTitleTap;
   final String title;
   final String? version;
   final List<TrackArtistDto> artists;
@@ -23,6 +24,7 @@ class TrackContextSheetHeader {
   const TrackContextSheetHeader({
     required this.title,
     required this.artists,
+    this.onTitleTap,
     this.version,
     this.coverUrl,
     this.localCoverUri,
@@ -312,16 +314,24 @@ class _SheetHeaderState extends State<_SheetHeader>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                header.version == null
-                                    ? header.title
-                                    : '${header.title} ${header.version}',
-                                style: trackTitleStyle(
-                                  context,
-                                  weight: FontWeight.w700,
+                              GestureDetector(
+                                onTap: header.onTitleTap == null
+                                    ? null
+                                    : () {
+                                        Navigator.of(context).pop();
+                                        header.onTitleTap!();
+                                      },
+                                child: Text(
+                                  header.version == null
+                                      ? header.title
+                                      : '${header.title} ${header.version}',
+                                  style: trackTitleStyle(
+                                    context,
+                                    weight: FontWeight.w700,
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
                               ),
                               const SizedBox(height: 4),
                               ArtistNamesWidget(

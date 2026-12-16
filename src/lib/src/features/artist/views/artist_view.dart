@@ -329,7 +329,7 @@ class _ArtistViewState extends State<ArtistView> {
                       PlaybackController.playTrackList(tracks, track.id),
                   onTitleTap: () {
                     if (track.albumId != null) {
-                      navigateTo(AppSection.album, track.albumId);
+                      openTrackAlbum(track.albumId, track.id);
                     }
                   },
                 );
