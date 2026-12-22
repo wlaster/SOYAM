@@ -1,6 +1,6 @@
 use crate::audio::progress::TrackProgress;
 use crossbeam_channel::{
-    Receiver as CbReceiver, Sender as CbSender, TryRecvError, bounded as cb_bounded, select,
+    Receiver as CbReceiver, Sender as CbSender, bounded as cb_bounded, select,
 };
 use rodio::{Decoder, Source};
 use std::num::NonZero;
@@ -30,10 +30,22 @@ enum DecoderCommand {
 #[derive(Clone)]
 pub struct StreamController {
     cmd_tx: CbSender<DecoderCommand>,
+    cancel_tx: CbSender<()>,
+    cancel_rx: CbReceiver<()>,
     generation: Arc<AtomicU64>,
 }
 
 impl StreamController {
+    fn new(cmd_tx: CbSender<DecoderCommand>, generation: Arc<AtomicU64>) -> Self {
+        let (cancel_tx, cancel_rx) = cb_bounded(1);
+        Self {
+            cmd_tx,
+            generation,
+            cancel_tx,
+            cancel_rx,
+        }
+    }
+
     pub fn seek(&self, position: Duration) {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = self.cmd_tx.send(DecoderCommand::Seek {
@@ -43,6 +55,9 @@ impl StreamController {
     }
 
     pub fn stop(&self) {
+        // The decoder may be blocked in a network read. Wake the mixer
+        // independently of the decoder processing its command queue.
+        let _ = self.cancel_tx.try_send(());
         let _ = self.cmd_tx.send(DecoderCommand::Stop);
     }
 }
@@ -79,9 +94,9 @@ impl BufferedStreamingSource {
     }
 
     /// Make at least one sample of the current generation available at
-    /// `sample_pos`; returns false only at end of stream. Blocks (with a
-    /// timeout) while the network source is buffering, without manufacturing
-    /// silence. Generation is re-checked here — i.e. only when the current
+    /// `sample_pos`; returns false at end of stream or on cancellation.
+    /// Wait for PCM or stop without manufacturing silence while buffering.
+    /// Generation is re-checked here — i.e. only when the current
     /// chunk is exhausted or was cleared by `try_seek`, never per sample:
     /// seeks always clear `pending_samples` first, so a mid-chunk generation
     /// bump cannot happen.
@@ -105,7 +120,14 @@ impl BufferedStreamingSource {
                 return false;
             }
 
-            match self.rx.try_recv() {
+            let message = crossbeam_channel::select_biased! {
+                recv(self.controller.cancel_rx) -> _ => {
+                    self.finished_generation = Some(current_generation);
+                    return false;
+                }
+                recv(self.rx) -> message => message,
+            };
+            match message {
                 Ok(SampleMessage::Samples(samples, msg_gen)) => {
                     if msg_gen != current_generation {
                         let _ = self.recycle_tx.try_send(samples);
@@ -114,42 +136,14 @@ impl BufferedStreamingSource {
                     self.recycle_current();
                     self.pending_samples = samples;
                     self.sample_pos = 0;
-                    continue;
                 }
                 Ok(SampleMessage::Finished(msg_gen)) => {
                     if msg_gen == current_generation {
                         self.finished_generation = Some(msg_gen);
                         return false;
                     }
-                    continue;
                 }
-                Err(TryRecvError::Empty) => {
-                    // Wait with a timeout so seek/stop (generation bump) wakes
-                    // us even when the decoder is stalled; the loop head
-                    // re-checks the generation on every wake-up.
-                    match self.rx.recv_timeout(Duration::from_millis(150)) {
-                        Ok(SampleMessage::Samples(samples, msg_gen)) => {
-                            if msg_gen != current_generation {
-                                let _ = self.recycle_tx.try_send(samples);
-                                continue;
-                            }
-                            self.recycle_current();
-                            self.pending_samples = samples;
-                            self.sample_pos = 0;
-                            continue;
-                        }
-                        Ok(SampleMessage::Finished(msg_gen)) => {
-                            if msg_gen == current_generation {
-                                self.finished_generation = Some(msg_gen);
-                                return false;
-                            }
-                            continue;
-                        }
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return false,
-                    }
-                }
-                Err(TryRecvError::Disconnected) => return false,
+                Err(_) => return false,
             }
         }
     }
@@ -270,10 +264,7 @@ pub fn create_streaming_session<R: std::io::Read + std::io::Seek + Send + Sync +
     let (recycle_tx, recycle_rx) = cb_bounded::<Vec<f32>>(SAMPLE_CHANNEL_CAPACITY + 2);
     let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<DecoderCommand>();
     let generation = Arc::new(AtomicU64::new(0));
-    let controller = StreamController {
-        cmd_tx,
-        generation: generation.clone(),
-    };
+    let controller = StreamController::new(cmd_tx, generation.clone());
 
     let decoder_generation = generation.clone();
     let progress_clone = Arc::clone(&progress);
@@ -464,10 +455,7 @@ mod tests {
         // by StreamController), only the generation bump matters.
         let (cmd_tx, _cmd_rx) = crossbeam_channel::unbounded::<DecoderCommand>();
         let generation = Arc::new(AtomicU64::new(0));
-        let controller = StreamController {
-            cmd_tx,
-            generation: generation.clone(),
-        };
+        let controller = StreamController::new(cmd_tx, generation.clone());
         let source = BufferedStreamingSource::new(
             sample_rx,
             recycle_tx,
@@ -483,6 +471,56 @@ mod tests {
             controller,
             generation,
         }
+    }
+
+    #[test]
+    fn stop_interrupts_read_while_decoder_is_stalled() {
+        let TestRig {
+            mut source,
+            sample_tx,
+            controller,
+            ..
+        } = make_rig();
+        let (ready_tx, ready_rx) = cb_bounded(1);
+        let (done_tx, done_rx) = cb_bounded(1);
+        let reader = thread::spawn(move || {
+            ready_tx.send(()).unwrap();
+            done_tx.send(source.next()).unwrap();
+        });
+        ready_rx.recv().unwrap();
+        assert!(done_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        controller.stop();
+        let result = done_rx.recv_timeout(Duration::from_secs(1));
+        // Release a blocked reader even if cancellation regresses.
+        drop(sample_tx);
+        reader.join().unwrap();
+        assert_eq!(result, Ok(None));
+    }
+
+    #[test]
+    fn stop_interrupts_resampling_and_does_not_cancel_next_track() {
+        let stalled = make_rig();
+        let mut next = make_rig();
+        let (done_tx, done_rx) = cb_bounded(1);
+        let reader = thread::spawn(move || {
+            let mut converted = rodio::source::UniformSourceIterator::new(
+                stalled.source,
+                NonZero::new(2).unwrap(),
+                NonZero::new(48000).unwrap(),
+            );
+            done_tx.send(converted.next()).unwrap();
+        });
+        assert!(done_rx.recv_timeout(Duration::from_millis(30)).is_err());
+        stalled.controller.stop();
+        stalled.controller.stop();
+        let result = done_rx.recv_timeout(Duration::from_secs(1));
+        drop(stalled.sample_tx);
+        reader.join().unwrap();
+        assert_eq!(result, Ok(None));
+        next.sample_tx
+            .send(SampleMessage::Samples(vec![0.25, 0.25], 0))
+            .unwrap();
+        assert_eq!(next.source.next(), Some(0.25));
     }
 
     #[test]

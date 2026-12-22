@@ -500,7 +500,21 @@ impl AudioController {
                         }));
                     }
 
-                    engine.play_source(source, end_ms);
+                    // Initial resampling may wait on the network-backed decoder.
+                    // Keep the async executor available for Next and Stop.
+                    let attached = tokio::task::spawn_blocking({
+                        let engine = engine.clone();
+                        let generation = generation.clone();
+                        move || engine.play_source(source, session.controller, end_ms, || {
+                            generation.load(Ordering::SeqCst) == my_generation
+                        })
+                    }).await;
+                    if let Err(error) = &attached {
+                        tracing::error!(?error, "audio_source_attach_failed");
+                    }
+                    if !matches!(attached, Ok(true)) || generation.load(Ordering::SeqCst) != my_generation {
+                        return;
+                    }
 
                     if start_pos.as_millis() > 0 {
                         let _ = engine.try_seek(start_pos);
