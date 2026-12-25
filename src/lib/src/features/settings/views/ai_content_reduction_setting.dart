@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
@@ -86,7 +87,11 @@ class _AiContentReductionSettingState extends State<AiContentReductionSetting> {
           : () => _save(!_value!),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: narrow ? 8 : 12,
+          horizontal: Platform.isAndroid
+              ? 0
+              : narrow
+              ? 8
+              : 12,
           vertical: narrow ? 8 : 10,
         ),
         child: Row(

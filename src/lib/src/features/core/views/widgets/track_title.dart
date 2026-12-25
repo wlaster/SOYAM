@@ -18,10 +18,12 @@ TextStyle trackTitleStyle(
 class TrackTitleWithBadge extends StatelessWidget {
   final Widget title;
   final bool isExplicit;
+  final bool centerTitle;
 
   const TrackTitleWithBadge({
     required this.title,
     required this.isExplicit,
+    this.centerTitle = false,
     super.key,
   });
 
@@ -30,6 +32,14 @@ class TrackTitleWithBadge extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      if (isExplicit && centerTitle)
+        const Visibility(
+          visible: false,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: ExplicitTrackBadge(),
+        ),
       Flexible(child: title),
       if (isExplicit)
         const Padding(

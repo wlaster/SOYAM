@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -74,134 +75,171 @@ class _SearchViewState extends State<SearchView> {
         final screenWidth = MediaQuery.sizeOf(context).width;
         final isNarrow = screenWidth < 600;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: isNarrow
-                  ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
-                  : context.viewPadding.copyWith(top: 40, bottom: 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const CommonPageTitle(title: 'Поиск'),
-                  if (!isNarrow) const SizedBox(height: 24),
-                  if (isNarrow) const SizedBox(height: 8),
-                  TextField(
-                    controller: _controller,
-                    onChanged: (value) {
-                      _dismissedLink = null;
-                      setSearchQuery(value);
-                    },
-                    onSubmitted: (value) =>
-                        setSearchQuery(value, immediate: true),
-                    style: TextStyle(
-                      fontSize: isNarrow ? 18 : 24,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'Название, исполнитель или ссылка',
-                      hintStyle: TextStyle(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-                      ),
-                      suffixIcon: ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: _controller,
-                        builder: (context, value, _) => value.text.isEmpty
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: EdgeInsets.only(
-                                  right: isNarrow ? 0 : 8,
-                                ),
-                                child: IconButton(
-                                  tooltip: 'Очистить поиск',
-                                  icon: const Icon(Icons.clear),
-                                  onPressed: () {
-                                    _controller.clear();
-                                    _dismissedLink = null;
-                                    setSearchQuery('', immediate: true);
-                                  },
-                                ),
+        return ScrollHeader(
+          fadeBodyOnScroll: true,
+          header: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: Platform.isAndroid
+                    ? const EdgeInsets.fromLTRB(16, 8, 12, 8)
+                    : isNarrow
+                    ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
+                    : context.viewPadding.copyWith(top: 40, bottom: 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!Platform.isAndroid) ...[
+                      const CommonPageTitle(title: 'Поиск'),
+                      if (!isNarrow) const SizedBox(height: 24),
+                      if (isNarrow) const SizedBox(height: 8),
+                    ],
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _controller,
+                            onChanged: (value) {
+                              _dismissedLink = null;
+                              setSearchQuery(value);
+                            },
+                            onSubmitted: (value) =>
+                                setSearchQuery(value, immediate: true),
+                            style: TextStyle(
+                              fontSize: isNarrow ? 18 : 24,
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                            decoration: InputDecoration(
+                              hintText: Platform.isAndroid
+                                  ? 'Поиск'
+                                  : 'Трек или артист',
+                              hintStyle: TextStyle(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant
+                                    .withValues(alpha: 0.6),
                               ),
-                      ),
-                      prefixIcon: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isNarrow ? 12 : 16,
-                        ),
-                        child: Icon(
-                          Icons.search,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          size: isNarrow ? 24 : 32,
-                        ),
-                      ),
-                      filled: true,
-                      fillColor: Theme.of(
-                        context,
-                      ).colorScheme.onSurface.withValues(alpha: 0.05),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(isNarrow ? 16 : 24),
-                        borderSide: BorderSide.none,
-                      ),
-                      contentPadding: EdgeInsets.symmetric(
-                        vertical: isNarrow ? 16 : 24,
-                        horizontal: 20,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: searchResultsAsync.map(
-                data: (results) {
-                  if (results == null) return const _EmptySearchState();
-                  if (results.tracks.isEmpty &&
-                      results.albums.isEmpty &&
-                      results.artists.isEmpty) {
-                    return AppRefreshIndicator(
-                      onRefresh: searchResultsSignal.refresh,
-                      child: CustomScrollView(
-                        controller: _scrollController,
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          SliverFillRemaining(
-                            hasScrollBody: false,
-                            child: Center(
-                              child: Text(
-                                'Ничего не найдено',
-                                style: TextStyle(
+                              suffixIcon:
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: _controller,
+                                    builder: (context, value, _) =>
+                                        value.text.isEmpty
+                                        ? const SizedBox.shrink()
+                                        : Padding(
+                                            padding: EdgeInsets.only(
+                                              right: isNarrow ? 0 : 8,
+                                            ),
+                                            child: IconButton(
+                                              tooltip: 'Очистить поиск',
+                                              icon: const Icon(Icons.clear),
+                                              onPressed: () {
+                                                _controller.clear();
+                                                _dismissedLink = null;
+                                                setSearchQuery(
+                                                  '',
+                                                  immediate: true,
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                  ),
+                              prefixIcon: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: isNarrow ? 12 : 16,
+                                ),
+                                child: Icon(
+                                  Icons.search,
                                   color: Theme.of(
                                     context,
                                   ).colorScheme.onSurfaceVariant,
-                                  fontSize: 18,
+                                  size: isNarrow ? 24 : 32,
                                 ),
+                              ),
+                              filled: true,
+                              fillColor: Theme.of(
+                                context,
+                              ).colorScheme.onSurface.withValues(alpha: 0.05),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(
+                                  Platform.isAndroid
+                                      ? 36
+                                      : isNarrow
+                                      ? 16
+                                      : 24,
+                                ),
+                                borderSide: BorderSide.none,
+                              ),
+                              contentPadding: EdgeInsets.symmetric(
+                                vertical: Platform.isAndroid
+                                    ? 12
+                                    : isNarrow
+                                    ? 16
+                                    : 24,
+                                horizontal: 20,
                               ),
                             ),
                           ),
+                        ),
+                        if (Platform.isAndroid) ...[
+                          const SizedBox(width: 8),
+                          const MobileSettingsButton(),
                         ],
-                      ),
-                    );
-                  }
-                  return _SearchResults(
-                    results: results,
-                    controller: _scrollController,
-                    highlightedTrackId:
-                        _dismissedLink != query &&
-                            results.tracks.length == 1 &&
-                            results.linkedTrackId != null
-                        ? results.tracks.single.id
-                        : null,
-                    onDismissHighlight: () =>
-                        setState(() => _dismissedLink = query),
-                  );
-                },
-                loading: () => const CommonLoadingWidget(),
-                error: (Object e, StackTrace? _) =>
-                    CommonErrorWidget(error: e.toString()),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
+          body: searchResultsAsync.map(
+            data: (results) {
+              if (results == null) return const _EmptySearchState();
+              if (results.tracks.isEmpty &&
+                  results.albums.isEmpty &&
+                  results.artists.isEmpty) {
+                return AppRefreshIndicator(
+                  onRefresh: searchResultsSignal.refresh,
+                  child: CustomScrollView(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(
+                          child: Text(
+                            'Ничего не найдено',
+                            style: TextStyle(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return _SearchResults(
+                results: results,
+                controller: _scrollController,
+                highlightedTrackId:
+                    _dismissedLink != query &&
+                        results.tracks.length == 1 &&
+                        results.linkedTrackId != null
+                    ? results.tracks.single.id
+                    : null,
+                onDismissHighlight: () =>
+                    setState(() => _dismissedLink = query),
+              );
+            },
+            loading: () => const CommonLoadingWidget(),
+            error: (Object e, StackTrace? _) =>
+                CommonErrorWidget(error: e.toString()),
+          ),
         );
       },
     );
@@ -215,23 +253,30 @@ class _EmptySearchState extends StatelessWidget {
   Widget build(BuildContext context) {
     final onSurface = Theme.of(context).colorScheme.onSurface;
     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            Icons.manage_search_rounded,
-            size: 80,
-            color: onSurface.withValues(alpha: 0.1),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            'Введите название или вставьте ссылку на трек Яндекс Музыки',
-            style: TextStyle(
-              color: onSurface.withValues(alpha: 0.38),
-              fontSize: 18,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          top: context.headerInset,
+          bottom: context.playerInset,
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.manage_search_rounded,
+              size: 80,
+              color: onSurface.withValues(alpha: 0.1),
             ),
-          ),
-        ],
+            const SizedBox(height: 16),
+            Text(
+              'Введите название или\nвставьте ссылку на трек',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: onSurface.withValues(alpha: 0.38),
+                fontSize: 18,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -255,6 +300,38 @@ class _SearchResults extends StatefulWidget {
 }
 
 class _SearchResultsState extends State<_SearchResults> {
+  Timer? _timer;
+  void _scheduleDismiss() {
+    _timer?.cancel();
+    if (widget.highlightedTrackId != null) {
+      _timer = Timer(const Duration(seconds: 2), () {
+        if (mounted) {
+          widget.onDismissHighlight();
+        }
+      });
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleDismiss();
+  }
+
+  @override
+  void didUpdateWidget(_SearchResults oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.highlightedTrackId != oldWidget.highlightedTrackId) {
+      _scheduleDismiss();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
   bool _artistsCollapsed = searchArtistsCollapsed;
   bool _albumsCollapsed = searchAlbumsCollapsed;
 
@@ -278,11 +355,12 @@ class _SearchResultsState extends State<_SearchResults> {
   ScrollController get controller => widget.controller;
 
   Widget _sectionHeader(
-    String title,
+    bool artists,
     bool collapsed,
     VoidCallback onPressed, {
     double top = 24,
   }) {
+    final title = artists ? 'Артисты' : 'Альбомы';
     return Padding(
       padding: EdgeInsets.fromLTRB(
         context.horizontalPadding,
@@ -292,7 +370,36 @@ class _SearchResultsState extends State<_SearchResults> {
       ),
       child: Row(
         children: [
-          CommonSectionTitle(title: title, padding: EdgeInsets.zero),
+          if (Platform.isAndroid)
+            Expanded(
+              child: ShelfHeading(
+                artists: artists,
+                count: artists ? results.artists.length : results.albums.length,
+                item: (i) {
+                  if (artists) {
+                    final a = results.artists[i];
+                    return (
+                      id: a.id,
+                      name: a.name,
+                      cover: a.coverUrl,
+                      detail: formatArtistCardSubtitle(
+                        monthlyListeners: a.monthlyListeners,
+                        likesCount: a.likesCount,
+                      ),
+                    );
+                  }
+                  final a = results.albums[i];
+                  return (
+                    id: a.id,
+                    name: a.title,
+                    cover: a.coverUrl,
+                    detail: a.artists.map((artist) => artist.name).join(', '),
+                  );
+                },
+              ),
+            )
+          else
+            CommonSectionTitle(title: title, padding: EdgeInsets.zero),
           const SizedBox(width: 8),
           IconButton(
             onPressed: onPressed,
@@ -358,10 +465,11 @@ class _SearchResultsState extends State<_SearchResults> {
         controller: controller,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
+          SliverToBoxAdapter(child: SizedBox(height: context.headerInset)),
           if (results.artists.isNotEmpty) ...[
             SliverToBoxAdapter(
               child: _sectionHeader(
-                'Артисты',
+                true,
                 _artistsCollapsed,
                 () => _toggleSection(artists: true),
                 top: context.isNarrow ? 0 : 24,
@@ -371,7 +479,13 @@ class _SearchResultsState extends State<_SearchResults> {
               collapsed: _artistsCollapsed,
               child: HorizontalShelf(
                 coverExtent: 144,
-                padding: EdgeInsets.only(left: context.isNarrow ? 28 : 32),
+                padding: EdgeInsets.only(
+                  left: Platform.isAndroid
+                      ? 0
+                      : context.isNarrow
+                      ? 28
+                      : 32,
+                ),
                 height: 240,
                 itemCount: results.artists.length,
                 itemBuilder: (context, i) =>
@@ -382,7 +496,7 @@ class _SearchResultsState extends State<_SearchResults> {
           if (results.albums.isNotEmpty) ...[
             SliverToBoxAdapter(
               child: _sectionHeader(
-                'Альбомы',
+                false,
                 _albumsCollapsed,
                 () => _toggleSection(artists: false),
               ),
@@ -391,7 +505,13 @@ class _SearchResultsState extends State<_SearchResults> {
               collapsed: _albumsCollapsed,
               child: HorizontalShelf(
                 coverExtent: 144,
-                padding: EdgeInsets.only(left: context.isNarrow ? 28 : 32),
+                padding: EdgeInsets.only(
+                  left: Platform.isAndroid
+                      ? 0
+                      : context.isNarrow
+                      ? 28
+                      : 32,
+                ),
                 height: 240,
                 itemCount: results.albums.length,
                 itemBuilder: (context, i) =>
@@ -419,7 +539,12 @@ class _SearchResultsState extends State<_SearchResults> {
             ),
             const SliverToBoxAdapter(child: SizedBox(height: 40)),
           ],
-          const SliverPadding(padding: EdgeInsets.only(bottom: 140)),
+          if (!Platform.isAndroid)
+            SliverPadding(
+              padding: EdgeInsets.only(
+                bottom: Platform.isAndroid ? context.playerInset + 12 : 140,
+              ),
+            ),
         ],
       ),
     );

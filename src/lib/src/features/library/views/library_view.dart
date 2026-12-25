@@ -14,6 +14,7 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/horizontal_scroll_fade.dart';
 import 'package:yayma/src/features/core/views/widgets/media_card.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_list.dart';
@@ -146,6 +147,7 @@ class _LibraryViewState extends State<LibraryView>
 
     unawaited(
       showDialog<void>(
+        useRootNavigator: false,
         context: context,
         builder: (context) => StatefulBuilder(
           builder: (context, setState) {
@@ -215,65 +217,96 @@ class _LibraryViewState extends State<LibraryView>
     final screenWidth = MediaQuery.sizeOf(context).width;
     final isNarrow = screenWidth < 600;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            isNarrow ? 20 : 40,
-            isNarrow ? 16 : 40,
-            isNarrow ? 20 : 40,
-            isNarrow ? 8 : 24,
-          ),
-          child: const Row(
-            children: [Expanded(child: CommonPageTitle(title: 'Библиотека'))],
-          ),
-        ),
-        HorizontalScrollFade(
-          child: TabBar(
-            controller: _tabController,
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            padding: EdgeInsets.symmetric(horizontal: isNarrow ? 20 : 40),
-            indicator: UnderlineTabIndicator(
-              borderRadius: BorderRadius.circular(4),
-              borderSide: BorderSide(
-                width: 3,
-                color: Theme.of(context).colorScheme.primary,
-              ),
+    return ScrollHeader(
+      header: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: Platform.isAndroid
+                ? const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    8,
+                    AppSpacing.md - 4,
+                    8,
+                  )
+                : EdgeInsets.fromLTRB(
+                    isNarrow ? 20 : 40,
+                    isNarrow ? 16 : 40,
+                    isNarrow ? 20 : 40,
+                    isNarrow ? 8 : 24,
+                  ),
+            child: Row(
+              children: [
+                const Expanded(child: CommonPageTitle(title: 'Библиотека')),
+                if (Platform.isAndroid) const MobileSettingsButton(),
+              ],
             ),
-            splashBorderRadius: BorderRadius.circular(12),
-            labelStyle: Theme.of(context).textTheme.titleSmall,
-            unselectedLabelStyle: Theme.of(context).textTheme.titleSmall,
-            labelColor: Theme.of(context).colorScheme.onSurface,
-            unselectedLabelColor: Theme.of(
-              context,
-            ).colorScheme.onSurfaceVariant,
-            dividerColor: Colors.transparent,
-            tabs: [
-              const Tab(text: 'Любимые треки'),
-              const Tab(text: 'Плейлисты'),
-              const Tab(text: 'Любимые альбомы'),
-              const Tab(text: 'Любимые исполнители'),
-              if (_desktop) const Tab(text: 'Локальные файлы'),
-              const Tab(text: 'Дизлайки'),
-            ],
           ),
-        ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              _LikedTracksTab(searchController: _searchController),
-              _PlaylistsTab(onCreate: () => _showCreatePlaylistDialog(context)),
-              const _LikedAlbumsTab(),
-              const _LikedArtistsTab(),
-              if (_desktop) LocalMusicTab(key: _localKey),
-              const _DislikedTracksTab(),
-            ],
+          HorizontalScrollFade(
+            child: TabBar(
+              controller: _tabController,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              padding: EdgeInsets.symmetric(
+                horizontal: Platform.isAndroid
+                    ? AppSpacing.md
+                    : isNarrow
+                    ? 20
+                    : 40,
+              ),
+              indicatorSize: Platform.isAndroid
+                  ? TabBarIndicatorSize.tab
+                  : null,
+              indicator: Platform.isAndroid
+                  ? BoxDecoration(
+                      color: Theme.of(context).colorScheme.primary,
+                      borderRadius: BorderRadius.circular(28),
+                    )
+                  : UnderlineTabIndicator(
+                      borderRadius: BorderRadius.circular(4),
+                      borderSide: BorderSide(
+                        width: 3,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+              splashBorderRadius: BorderRadius.circular(12),
+              labelStyle: Theme.of(context).textTheme.titleSmall,
+              unselectedLabelStyle: Theme.of(context).textTheme.titleSmall,
+              labelColor: Platform.isAndroid
+                  ? Theme.of(context).colorScheme.onPrimary
+                  : Theme.of(context).colorScheme.onSurface,
+              unselectedLabelColor: Theme.of(
+                context,
+              ).colorScheme.onSurfaceVariant,
+              dividerColor: Colors.transparent,
+              tabs: [
+                Tab(text: Platform.isAndroid ? 'Треки' : 'Любимые треки'),
+                const Tab(text: 'Плейлисты'),
+                Tab(text: Platform.isAndroid ? 'Альбомы' : 'Любимые альбомы'),
+                Tab(
+                  text: Platform.isAndroid
+                      ? 'Исполнители'
+                      : 'Любимые исполнители',
+                ),
+                if (_desktop) const Tab(text: 'Локальные файлы'),
+                const Tab(text: 'Дизлайки'),
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _LikedTracksTab(searchController: _searchController),
+          _PlaylistsTab(onCreate: () => _showCreatePlaylistDialog(context)),
+          const _LikedAlbumsTab(),
+          const _LikedArtistsTab(),
+          if (_desktop) LocalMusicTab(key: _localKey),
+          const _DislikedTracksTab(),
+        ],
+      ),
     );
   }
 }
@@ -305,6 +338,7 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
     List<SimpleTrackDto> tracks,
   ) async {
     final result = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) {
         final cs = Theme.of(context).colorScheme;
@@ -373,6 +407,7 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
   ) {
     unawaited(
       showDialog<void>(
+        useRootNavigator: false,
         context: context,
         builder: (context) {
           final cs = Theme.of(context).colorScheme;
@@ -434,100 +469,140 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
             tracks.every((track) => downloadedTracks.contains(track.id));
         final downloadActionsWidth = allDownloaded ? 112.0 : 48.0;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                isNarrow ? 20 : 40,
-                8,
-                isNarrow ? 20 : 40,
-                16,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: widget.searchController,
-                      onChanged: setLibrarySearchQuery,
-                      style: TextStyle(color: cs.onSurface, fontSize: 16),
-                      decoration: InputDecoration(
-                        constraints: const BoxConstraints(
-                          minHeight: 48,
-                          maxHeight: 48,
-                        ),
-                        hintText: 'Поиск в любимых треках...',
-                        hintStyle: TextStyle(
-                          color: cs.onSurface.withValues(alpha: 0.24),
-                        ),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 56,
-                        ),
-                        suffixIconConstraints: const BoxConstraints(
-                          minWidth: 56,
-                        ),
-                        prefixIcon: Icon(
-                          Icons.search,
-                          color: cs.onSurface.withValues(alpha: 0.38),
-                          size: 20,
-                        ),
-                        suffixIcon: widget.searchController.text.isNotEmpty
-                            ? IconButton(
-                                icon: Icon(
-                                  Icons.clear,
-                                  color: cs.onSurface.withValues(alpha: 0.38),
-                                  size: 18,
-                                ),
-                                onPressed: () {
-                                  widget.searchController.clear();
-                                  setLibrarySearchQuery('');
-                                },
-                              )
-                            : null,
-                        filled: true,
-                        fillColor: cs.onSurface.withValues(alpha: 0.05),
-                        isDense: false,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(999),
-                          borderSide: BorderSide.none,
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
+        return ScrollHeader(
+          fadeBodyOnScroll: true,
+          header: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  Platform.isAndroid
+                      ? AppSpacing.md
+                      : isNarrow
+                      ? 20
+                      : 40,
+                  8,
+                  Platform.isAndroid
+                      ? AppSpacing.md
+                      : isNarrow
+                      ? 20
+                      : 40,
+                  16,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: widget.searchController,
+                        onChanged: setLibrarySearchQuery,
+                        style: TextStyle(color: cs.onSurface, fontSize: 16),
+                        decoration: InputDecoration(
+                          constraints: const BoxConstraints(
+                            minHeight: 48,
+                            maxHeight: 48,
+                          ),
+                          hintText: 'Поиск в треках',
+                          hintStyle: TextStyle(
+                            color: cs.onSurface.withValues(alpha: 0.24),
+                          ),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 56,
+                          ),
+                          suffixIconConstraints: const BoxConstraints(
+                            minWidth: 56,
+                          ),
+                          prefixIcon: Icon(
+                            Icons.search,
+                            color: cs.onSurface.withValues(alpha: 0.38),
+                            size: 20,
+                          ),
+                          suffixIcon: widget.searchController.text.isNotEmpty
+                              ? IconButton(
+                                  icon: Icon(
+                                    Icons.clear,
+                                    color: cs.onSurface.withValues(alpha: 0.38),
+                                    size: 18,
+                                  ),
+                                  onPressed: () {
+                                    widget.searchController.clear();
+                                    setLibrarySearchQuery('');
+                                  },
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: cs.onSurface.withValues(alpha: 0.05),
+                          isDense: false,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(999),
+                            borderSide: BorderSide.none,
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    width: downloadActionsWidth,
-                    height: 48,
-                    child: SignalBuilder(
-                      builder: (context) {
-                        // No subscriptions while the tab is hidden.
-                        final isDownloading = visibleSignal(
-                          context,
-                          isDownloadingAllLikedTracksSignal,
-                        );
-                        final downloadedTracks = visibleSignal(
-                          context,
-                          downloadedTracksSignal,
-                        );
-                        final allDownloaded =
-                            tracks.isNotEmpty &&
-                            tracks.every(
-                              (t) => downloadedTracks.contains(t.id),
-                            );
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: downloadActionsWidth,
+                      height: 48,
+                      child: SignalBuilder(
+                        builder: (context) {
+                          // No subscriptions while the tab is hidden.
+                          final isDownloading = visibleSignal(
+                            context,
+                            isDownloadingAllLikedTracksSignal,
+                          );
+                          final downloadedTracks = visibleSignal(
+                            context,
+                            downloadedTracksSignal,
+                          );
+                          final allDownloaded =
+                              tracks.isNotEmpty &&
+                              tracks.every(
+                                (t) => downloadedTracks.contains(t.id),
+                              );
 
-                        if (allDownloaded) {
-                          return _LikedTracksCompletedActions(
+                          if (allDownloaded) {
+                            return _LikedTracksCompletedActions(
+                              onSelected: (mode) => unawaited(
+                                _downloadLikedTracks(context, tracks, mode),
+                              ),
+                              onPressed: () =>
+                                  _showDeleteAllConfirmation(context, tracks),
+                              icon: const Icon(Icons.delete_sweep_rounded),
+                              tooltip: 'Удалить всё из кэша',
+                              style: IconButton.styleFrom(
+                                fixedSize: const Size(48, 48),
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                backgroundColor: cs.onSurface.withValues(
+                                  alpha: 0.05,
+                                ),
+                                foregroundColor: cs.error,
+                              ),
+                            );
+                          }
+
+                          return _LikedTracksDownloadButton(
                             onSelected: (mode) => unawaited(
                               _downloadLikedTracks(context, tracks, mode),
                             ),
-                            onPressed: () =>
-                                _showDeleteAllConfirmation(context, tracks),
-                            icon: const Icon(Icons.delete_sweep_rounded),
-                            tooltip: 'Удалить всё из кэша',
+                            onPressed: isDownloading || tracks.isEmpty
+                                ? null
+                                : () {},
+                            icon: isDownloading
+                                ? const M3ECircularWavyProgressIndicator(
+                                    strokeWidth: 2,
+                                    size: 20,
+                                  )
+                                : const Icon(Icons.download_rounded),
+                            tooltip: 'Скачать всё',
                             style: IconButton.styleFrom(
                               fixedSize: const Size(48, 48),
                               padding: EdgeInsets.zero,
@@ -538,140 +613,128 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                               backgroundColor: cs.onSurface.withValues(
                                 alpha: 0.05,
                               ),
-                              foregroundColor: cs.error,
+                              foregroundColor: Theme.of(
+                                context,
+                              ).colorScheme.primary,
                             ),
-                          );
-                        }
-
-                        return _LikedTracksDownloadButton(
-                          onSelected: (mode) => unawaited(
-                            _downloadLikedTracks(context, tracks, mode),
-                          ),
-                          onPressed: isDownloading || tracks.isEmpty
-                              ? null
-                              : () {},
-                          icon: isDownloading
-                              ? const M3ECircularWavyProgressIndicator(
-                                  strokeWidth: 2,
-                                  size: 20,
-                                )
-                              : const Icon(Icons.download_rounded),
-                          tooltip: 'Скачать всё',
-                          style: IconButton.styleFrom(
-                            fixedSize: const Size(48, 48),
-                            padding: EdgeInsets.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            backgroundColor: cs.onSurface.withValues(
-                              alpha: 0.05,
-                            ),
-                            foregroundColor: Theme.of(
-                              context,
-                            ).colorScheme.primary,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            if (isLoading && tracks.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  isNarrow ? 20 : 40,
-                  0,
-                  isNarrow ? 20 : 40,
-                  8,
-                ),
-                child: Text(
-                  'Загрузка… $loaded${expected > 0 ? ' / $expected' : ''}',
-                  style: TextStyle(
-                    color: cs.onSurface.withValues(alpha: 0.38),
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            Expanded(
-              child: AppRefreshIndicator(
-                onRefresh: _handleRefresh,
-                child: tracks.isEmpty
-                    ? CustomScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          SliverFillRemaining(
-                            hasScrollBody: false,
-                            child: Center(
-                              child: Text(
-                                isLoading
-                                    ? 'Загрузка… $loaded${expected > 0 ? ' / $expected' : ''}'
-                                    : query.isEmpty
-                                    ? 'Нет любимых треков'
-                                    : 'Ничего не найдено',
-                                style: TextStyle(
-                                  color: cs.onSurface.withValues(alpha: 0.38),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    : AppTrackList.builder(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        itemCount: tracks.length,
-                        addAutomaticKeepAlives: false,
-                        cacheExtent: 500,
-                        listPadding: const EdgeInsets.only(bottom: 140),
-                        margin: EdgeInsets.symmetric(
-                          horizontal: isNarrow ? 20 : 40,
-                        ),
-                        padding: EdgeInsets.only(
-                          top: 3,
-                          bottom: 3,
-                          right: downloadActionsWidth + 12,
-                        ),
-                        itemBuilder: (context, index) {
-                          final track = tracks[index];
-                          return CommonTrackTile(
-                            trackId: track.id,
-                            isDisliked: track.isDisliked,
-                            isExplicit: track.isExplicit,
-                            title: track.title,
-                            version: track.version,
-                            artists: track.artists,
-                            albumId: track.albumId,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            artistFontSize: isNarrow ? 14 : 16,
-                            leading: AppCover(
-                              coverUrl: track.coverUrl,
-                              size: isNarrow ? 52 : 72,
-                            ),
-                            durationMs: track.durationMs,
-                            isLiked: track.isLiked,
-                            onTap: () => unawaited(
-                              PlaybackController.playTrackList(
-                                tracks,
-                                track.id,
-                                collectionKey: 'liked',
-                              ),
-                            ),
-                            onTitleTap: () {
-                              if (track.albumId != null) {
-                                openTrackAlbum(track.albumId, track.id);
-                              }
-                            },
                           );
                         },
                       ),
+                    ),
+                  ],
+                ),
               ),
+
+              if (isLoading && tracks.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    Platform.isAndroid
+                        ? AppSpacing.md
+                        : isNarrow
+                        ? 20
+                        : 40,
+                    0,
+                    Platform.isAndroid
+                        ? AppSpacing.md
+                        : isNarrow
+                        ? 20
+                        : 40,
+                    8,
+                  ),
+                  child: Text(
+                    'Загрузка… $loaded${expected > 0 ? ' / $expected' : ''}',
+                    style: TextStyle(
+                      color: cs.onSurface.withValues(alpha: 0.38),
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          body: Builder(
+            builder: (context) => AppRefreshIndicator(
+              onRefresh: _handleRefresh,
+              child: tracks.isEmpty
+                  ? CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Center(
+                            child: Text(
+                              isLoading
+                                  ? 'Загрузка… $loaded${expected > 0 ? ' / $expected' : ''}'
+                                  : query.isEmpty
+                                  ? 'Нет любимых треков'
+                                  : 'Ничего не найдено',
+                              style: TextStyle(
+                                color: cs.onSurface.withValues(alpha: 0.38),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : AppTrackList.builder(
+                      mobileInset: AppSpacing.md,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      itemCount: tracks.length,
+                      addAutomaticKeepAlives: false,
+                      cacheExtent: 500,
+                      listPadding: EdgeInsets.only(
+                        top: context.headerInset,
+                        bottom: Platform.isAndroid
+                            ? context.playerInset + 8
+                            : 140,
+                      ),
+                      margin: EdgeInsets.symmetric(
+                        horizontal: isNarrow ? 20 : 40,
+                      ),
+                      padding: EdgeInsets.only(
+                        top: 3,
+                        bottom: 3,
+                        right: Platform.isAndroid
+                            ? 0
+                            : downloadActionsWidth + 12,
+                      ),
+                      itemBuilder: (context, index) {
+                        final track = tracks[index];
+                        return CommonTrackTile(
+                          trackId: track.id,
+                          isDisliked: track.isDisliked,
+                          isExplicit: track.isExplicit,
+                          title: track.title,
+                          version: track.version,
+                          artists: track.artists,
+                          albumId: track.albumId,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          artistFontSize: isNarrow ? 14 : 16,
+                          leading: AppCover(
+                            coverUrl: track.coverUrl,
+                            size: isNarrow ? 52 : 72,
+                          ),
+                          durationMs: track.durationMs,
+                          isLiked: track.isLiked,
+                          onTap: () => unawaited(
+                            PlaybackController.playTrackList(
+                              tracks,
+                              track.id,
+                              collectionKey: 'liked',
+                            ),
+                          ),
+                          onTitleTap: () {
+                            if (track.albumId != null) {
+                              openTrackAlbum(track.albumId, track.id);
+                            }
+                          },
+                        );
+                      },
+                    ),
             ),
-          ],
+          ),
         );
       },
     );
@@ -736,6 +799,8 @@ class _LikedTracksDownloadButton extends StatelessWidget {
     return IgnorePointer(
       ignoring: !isEnabled,
       child: AppContextMenu<DownloadMode>(
+        sheetTitle: 'Скачать всё',
+        sheetDescription: 'Выберите, куда сохранить треки из библиотеки.',
         items: const [
           AppContextMenuItem(
             value: DownloadMode.cache,
@@ -811,10 +876,22 @@ class _PlaylistsTab extends StatelessWidget {
             addAutomaticKeepAlives: false,
             scrollCacheExtent: const ScrollCacheExtent.pixels(500),
             padding: EdgeInsets.fromLTRB(
-              isNarrow ? 20 : 40,
-              isNarrow ? 20 : 40,
-              isNarrow ? 20 : 40,
-              140,
+              Platform.isAndroid
+                  ? AppSpacing.md
+                  : isNarrow
+                  ? 20
+                  : 40,
+              Platform.isAndroid
+                  ? context.headerInset + AppSpacing.md
+                  : isNarrow
+                  ? 20
+                  : 40,
+              Platform.isAndroid
+                  ? AppSpacing.md
+                  : isNarrow
+                  ? 20
+                  : 40,
+              Platform.isAndroid ? context.playerInset + 8 : 140,
             ),
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: isNarrow ? 180 : 200,
@@ -907,6 +984,25 @@ class _LikedAlbumsTab extends StatelessWidget {
           );
         }
 
+        if (Platform.isAndroid) {
+          return AppRefreshIndicator(
+            onRefresh: refreshLikedAlbums,
+            child: _CollectionGrid(
+              artists: false,
+              count: albums.length,
+              item: (i) {
+                final a = albums[i];
+                return (
+                  name: a.title,
+                  cover: a.coverUrl,
+                  detail: a.artists.map((x) => x.name).join(', '),
+                  onTap: () => navigateTo(AppSection.album, a.id),
+                  remove: null,
+                );
+              },
+            ),
+          );
+        }
         return AppRefreshIndicator(
           onRefresh: refreshLikedAlbums,
           child: GridView.builder(
@@ -917,7 +1013,7 @@ class _LikedAlbumsTab extends StatelessWidget {
               isNarrow ? 12 : 32,
               isNarrow ? 12 : 24,
               isNarrow ? 12 : 32,
-              140,
+              Platform.isAndroid ? context.playerInset + 8 : 140,
             ),
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: isNarrow ? 160 : 200,
@@ -1000,6 +1096,25 @@ class _LikedArtistsTab extends StatelessWidget {
           );
         }
 
+        if (Platform.isAndroid) {
+          return AppRefreshIndicator(
+            onRefresh: refreshLikedArtists,
+            child: _CollectionGrid(
+              artists: true,
+              count: artists.length,
+              item: (i) {
+                final a = artists[i];
+                return (
+                  name: a.name,
+                  cover: a.coverUrl,
+                  detail: null,
+                  onTap: () => navigateTo(AppSection.artist, a.id),
+                  remove: () => unawaited(_removeLikedArtist(context, a.id)),
+                );
+              },
+            ),
+          );
+        }
         var titleHeight = 0.0;
         for (final artist in artists) {
           final painter = TextPainter(
@@ -1027,7 +1142,7 @@ class _LikedArtistsTab extends StatelessWidget {
               isNarrow ? 12 : 32,
               isNarrow ? 12 : 24,
               isNarrow ? 12 : 32,
-              140,
+              Platform.isAndroid ? context.playerInset + 8 : 140,
             ),
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: isNarrow ? 160 : 180,
@@ -1127,13 +1242,6 @@ class _PlaylistCardState extends State<_PlaylistCard> {
                       Container(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(AppRadius.md),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.4),
-                              blurRadius: 12,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(AppRadius.md),
@@ -1222,8 +1330,22 @@ class _DislikedTracksTab extends StatelessWidget {
       if (tracks.isEmpty) {
         return const Center(child: Text('Нет треков с дизлайком'));
       }
-      return ListView.builder(
-        padding: const EdgeInsets.fromLTRB(40, 16, 40, 140),
+      return ListView.separated(
+        separatorBuilder: (_, _) =>
+            SizedBox(height: Platform.isAndroid ? MobileTrackLayout.gap : 0),
+        padding: Platform.isAndroid
+            ? EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                context.headerInset + 12,
+                AppSpacing.md,
+                context.playerInset + 8,
+              )
+            : EdgeInsets.fromLTRB(
+                context.horizontalPadding,
+                16,
+                context.horizontalPadding,
+                140,
+              ),
         itemCount: tracks.length,
         itemBuilder: (context, index) {
           final track = tracks[index];
@@ -1250,6 +1372,117 @@ class _DislikedTracksTab extends StatelessWidget {
             ),
             onTap: () =>
                 unawaited(PlaybackController.playTrackList(tracks, track.id)),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _CollectionGrid extends StatelessWidget {
+  final bool artists;
+  final int count;
+  final ({
+    String name,
+    String? cover,
+    String? detail,
+    VoidCallback onTap,
+    VoidCallback? remove,
+  })
+  Function(int)
+  item;
+  const _CollectionGrid({
+    required this.artists,
+    required this.count,
+    required this.item,
+  });
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) {
+      final columns = (bounds.maxWidth / (artists ? 122 : 176)).floor().clamp(
+        2,
+        6,
+      );
+      final side =
+          (bounds.maxWidth - 2 * AppSpacing.md - (columns - 1) * 16) / columns;
+      final scale = MediaQuery.textScalerOf(context);
+      return GridView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          context.headerInset + 16,
+          AppSpacing.md,
+          context.playerInset + 12,
+        ),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: 16,
+          mainAxisSpacing: 14,
+          mainAxisExtent:
+              side +
+              14 +
+              scale.scale(15) * 2.6 +
+              (artists ? 0 : scale.scale(13) * 1.5),
+        ),
+        itemCount: count,
+        itemBuilder: (context, index) {
+          final entry = item(index);
+          return InkWell(
+            onTap: entry.onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Column(
+              crossAxisAlignment: artists
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                SizedBox.square(
+                  dimension: side,
+                  child: Stack(
+                    children: [
+                      AppCover(
+                        coverUrl: entry.cover,
+                        size: side,
+                        circle: artists,
+                        radius: artists ? side / 2 : 16,
+                      ),
+                      if (entry.remove != null)
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: IconButton.filledTonal(
+                            tooltip: 'Убрать из любимых',
+                            onPressed: entry.remove,
+                            icon: const Icon(Icons.favorite_rounded, size: 18),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  entry.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: artists ? TextAlign.center : TextAlign.start,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    height: 1.2,
+                  ),
+                ),
+                if (entry.detail != null)
+                  Text(
+                    entry.detail!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.3,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       );

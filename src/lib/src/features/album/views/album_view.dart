@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderSliverMultiBoxAdaptor;
 import 'package:flutter/services.dart';
@@ -29,15 +28,12 @@ class AlbumView extends StatefulWidget {
   State<AlbumView> createState() => _AlbumViewState();
 }
 
-class _AlbumViewState extends State<AlbumView>
-    with SingleTickerProviderStateMixin {
+class _AlbumViewState extends State<AlbumView> {
   final _scroll = ScrollController();
   final GlobalKey _listKey = GlobalKey();
   final GlobalKey _rowKey = GlobalKey();
-  late final _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 3),
-  );
+  Timer? _highlightTimer;
+  int? _highlightIndex;
   int _serial = 0;
   int _targetIndex = -1;
 
@@ -58,7 +54,10 @@ class _AlbumViewState extends State<AlbumView>
       if (albumTargetSignal.peek()?.serial == request.serial) {
         albumTargetSignal.value = null;
       }
-      _pulse.reset();
+      _highlightTimer?.cancel();
+      if (_highlightIndex != null) {
+        setState(() => _highlightIndex = null);
+      }
       if (_targetIndex < 0) return;
       // Distant rows in a lazy sliver have no BuildContext yet.
       for (
@@ -95,7 +94,12 @@ class _AlbumViewState extends State<AlbumView>
       if (mounted &&
           _serial == request.serial &&
           identical(currentNavStateSignal.peek(), request.page)) {
-        _pulse.forward(from: 0);
+        setState(() => _highlightIndex = _targetIndex);
+        _highlightTimer = Timer(const Duration(seconds: 2), () {
+          if (mounted) {
+            setState(() => _highlightIndex = null);
+          }
+        });
       }
     });
   }
@@ -131,7 +135,7 @@ class _AlbumViewState extends State<AlbumView>
 
   @override
   void dispose() {
-    _pulse.dispose();
+    _highlightTimer?.cancel();
     _scroll.dispose();
     _refreshSub?.call();
     super.dispose();
@@ -358,7 +362,7 @@ class _AlbumViewState extends State<AlbumView>
                   controller: _scroll,
                   onRefresh: _handleRefresh,
                   header: CommonDetailHeader(
-                    type: 'Альбом',
+                    type: isAndroid ? null : 'Альбом',
                     title: albumData.title,
                     artists: albumData.artists,
                     secondarySubtitle: albumData.year?.toString(),
@@ -366,26 +370,8 @@ class _AlbumViewState extends State<AlbumView>
                     actions: isAndroid
                         ? [
                             Row(
-                              children: [
-                                for (
-                                  var i = 0;
-                                  i < androidAlbumActions.length;
-                                  i++
-                                )
-                                  Expanded(
-                                    child: Padding(
-                                      padding: EdgeInsets.only(
-                                        right:
-                                            i == androidAlbumActions.length - 1
-                                            ? 0
-                                            : 6,
-                                      ),
-                                      child: Center(
-                                        child: androidAlbumActions[i],
-                                      ),
-                                    ),
-                                  ),
-                              ],
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: androidAlbumActions,
                             ),
                           ]
                         : albumActions,
@@ -401,7 +387,9 @@ class _AlbumViewState extends State<AlbumView>
                       ),
                       itemBuilder: (context, index) {
                         final track = albumData.tracks[index];
-                        final tile = CommonTrackTile(
+                        return CommonTrackTile(
+                          key: index == _targetIndex ? _rowKey : null,
+                          linkHighlighted: index == _highlightIndex,
                           trackId: track.id,
                           isDisliked: track.isDisliked,
                           isExplicit: track.isExplicit,
@@ -413,7 +401,7 @@ class _AlbumViewState extends State<AlbumView>
                           sheetCoverUrl: albumData.coverUrl,
                           leading: SizedBox(
                             width: 32,
-                            height: 48,
+                            height: Platform.isAndroid ? 40 : 48,
                             child: Center(
                               child: Text(
                                 '${index + 1}',
@@ -430,23 +418,6 @@ class _AlbumViewState extends State<AlbumView>
                             albumData.tracks,
                             track.id,
                             collectionKey: 'album:${albumData.id}',
-                          ),
-                        );
-                        if (index != _targetIndex) return tile;
-                        return AnimatedBuilder(
-                          key: _rowKey,
-                          animation: _pulse,
-                          child: tile,
-                          builder: (context, child) => DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: cs.primary.withValues(
-                                alpha:
-                                    .28 *
-                                    math.sin(_pulse.value * math.pi * 3).abs(),
-                              ),
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: child,
                           ),
                         );
                       },

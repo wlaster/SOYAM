@@ -5,6 +5,13 @@
 library;
 
 import 'package:flutter/animation.dart';
+import 'package:material_ui/material_ui.dart' show ColorScheme, Colors;
+
+Color desktopPlayerSurface(ColorScheme colors) => Color.lerp(
+  colors.surfaceContainerHighest,
+  Colors.black,
+  0.4,
+)!.withValues(alpha: 0.88);
 
 abstract final class AppRadius {
   static const double xs = 8;

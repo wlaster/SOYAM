@@ -14,13 +14,13 @@
                 android:gradientRadius="223.745"
                 android:tileMode="clamp">
                 <item
-                    android:color="#FFB300"
+                    android:color="#42DD82"
                     android:offset="0" />
                 <item
-                    android:color="#FF6F00"
+                    android:color="#1DB954"
                     android:offset="0.5" />
                 <item
-                    android:color="#E53A00"
+                    android:color="#159947"
                     android:offset="1" />
             </gradient>
         </aapt:attr>

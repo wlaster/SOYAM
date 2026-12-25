@@ -36,6 +36,11 @@ class AppInit {
     final appDir = await _resolveDataDir();
     await simple.initAppInfrastructure(basePath: appDir.path);
     await loadProgressAppearance(appDir.path);
+    if (Platform.isAndroid) {
+      await loadCompactNavigation(appDir.path);
+    } else {
+      await loadLyricsAlignment(appDir.path);
+    }
     await loadSearchSections(appDir.path);
 
     try {
@@ -45,7 +50,6 @@ class AppInit {
       customTitlebarSignal.value = settings.customTitlebar;
       vibeVisibleSignal.value = settings.vibeAnimationEnabled;
       vibeRenderScaleSignal.value = settings.vibeRenderScale;
-      blurEffectsEnabledSignal.value = settings.blurEffectsEnabled;
     } on Object catch (_) {}
 
     unawaited(_initializeAuthAndServices());

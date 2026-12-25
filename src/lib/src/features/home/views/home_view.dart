@@ -15,6 +15,7 @@ import 'package:yayma/src/features/core/views/widgets/track_actions_button.dart'
 import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
+import 'package:yayma/src/features/home/views/mobile_mix.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
 
@@ -31,6 +32,8 @@ class HomeView extends StatelessWidget {
             final width = constraints.maxWidth;
             // No subscription while the tab is hidden.
             final showLyrics = visibleSignal(context, showLyricsSignal);
+
+            if (Platform.isAndroid && !showLyrics) return const MobileMix();
 
             var verticalSpacing = 40.0;
             var trackHeaderSpacing = 32.0;
@@ -81,10 +84,15 @@ class HomeView extends StatelessWidget {
                                     children: [
                                       const Center(child: HomeCoverWidget()),
                                       SizedBox(height: verticalSpacing * 1.5),
-                                      _HomeTrackHeader(
-                                        small: height < 750,
-                                        isNarrow: true,
-                                        maxWidth: narrowContentWidth,
+                                      Align(
+                                        alignment: context.isDesktop
+                                            ? Alignment.center
+                                            : Alignment.centerLeft,
+                                        child: _HomeTrackHeader(
+                                          small: height < 750,
+                                          isNarrow: true,
+                                          maxWidth: narrowContentWidth,
+                                        ),
                                       ),
                                       const SizedBox(
                                         height: 8,
@@ -93,6 +101,7 @@ class HomeView extends StatelessWidget {
                                         width: narrowContentWidth,
                                         child: CommonProgressSlider(
                                           maxWidth: narrowContentWidth,
+                                          alignTimeToTrack: context.isDesktop,
                                         ),
                                       ),
                                       const SizedBox(
@@ -121,10 +130,12 @@ class HomeView extends StatelessWidget {
                                             maxWidth: playerWidth,
                                           ),
                                           SizedBox(height: trackHeaderSpacing),
-                                          const SizedBox(
+                                          SizedBox(
                                             width: 500,
                                             child: CommonProgressSlider(
                                               maxWidth: 500,
+                                              alignTimeToTrack:
+                                                  context.isDesktop,
                                             ),
                                           ),
                                           SizedBox(height: controlsSpacing),
@@ -150,24 +161,29 @@ class HomeView extends StatelessWidget {
                         bottom: 0,
                         child: Container(
                           padding: EdgeInsets.only(
-                            left: Platform.isAndroid ? 20 : 60,
+                            left: Platform.isAndroid ? 16 : 60,
                             right: Platform.isAndroid ? 20 : 60,
-                            top: Platform.isAndroid ? 20 : 40,
+                            top: Platform.isAndroid ? 8 : 40,
                             bottom:
-                                (Platform.isAndroid ? 100 : 40) +
+                                (Platform.isAndroid ? 8 : 40) +
                                 MediaQuery.viewPaddingOf(context).bottom,
                           ),
-                          child: Stack(
-                            children: [
-                              Positioned.fill(
-                                child: SignalBuilder(
-                                  builder: (context) {
-                                    final trackId = visibleSignal(
-                                      context,
-                                      trackMetadataSignal,
-                                    ).id;
-                                    if (trackId == null) {
-                                      return Center(
+                          child: SignalBuilder(
+                            builder: (context) {
+                              final trackId = visibleSignal(
+                                context,
+                                trackMetadataSignal,
+                              ).id;
+                              if (trackId == null) {
+                                return Column(
+                                  children: [
+                                    if (Platform.isAndroid)
+                                      const Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: LyricsBackButton(),
+                                      ),
+                                    Expanded(
+                                      child: Center(
                                         child: Text(
                                           'Выберите трек',
                                           style: TextStyle(
@@ -176,35 +192,16 @@ class HomeView extends StatelessWidget {
                                             ).colorScheme.onSurfaceVariant,
                                           ),
                                         ),
-                                      );
-                                    }
-                                    return LyricsWidget(
-                                      trackId: trackId,
-                                      visible: showLyrics,
-                                    );
-                                  },
-                                ),
-                              ),
-                              if (Platform.isAndroid)
-                                Positioned(
-                                  top: 10,
-                                  left: 0,
-                                  child: SafeArea(
-                                    child: IconButton(
-                                      icon: Icon(
-                                        Icons.arrow_back_ios_new_rounded,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                        size: 24,
                                       ),
-                                      onPressed: () {
-                                        showLyricsSignal.value = false;
-                                      },
                                     ),
-                                  ),
-                                ),
-                            ],
+                                  ],
+                                );
+                              }
+                              return LyricsWidget(
+                                trackId: trackId,
+                                visible: showLyrics,
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -249,6 +246,7 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
       builder: (context) {
         // No subscription while the tab is hidden.
         final meta = visibleSignal(context, trackMetadataSignal);
+        final centerHeader = context.isDesktop || !widget.isNarrow;
 
         final trackId = meta.id;
         return ConstrainedBox(
@@ -259,7 +257,7 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (trackId != null && !widget.isNarrow)
+              if (trackId != null && centerHeader)
                 const SizedBox(
                   width:
                       TrackActionsButton.nowPlayingSize +
@@ -267,20 +265,21 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                 ),
               Flexible(
                 child: Column(
-                  crossAxisAlignment: widget.isNarrow
-                      ? CrossAxisAlignment.start
-                      : CrossAxisAlignment.center,
+                  crossAxisAlignment: centerHeader
+                      ? CrossAxisAlignment.center
+                      : CrossAxisAlignment.start,
                   children: [
                     Row(
                       mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: widget.isNarrow
-                          ? MainAxisAlignment.start
-                          : MainAxisAlignment.center,
+                      mainAxisAlignment: centerHeader
+                          ? MainAxisAlignment.center
+                          : MainAxisAlignment.start,
                       children: [
                         Flexible(
                           flex: 3,
                           child: TrackTitleWithBadge(
                             isExplicit: meta.isExplicit,
+                            centerTitle: context.isDesktop,
                             title: MouseRegion(
                               onEnter: (_) => _isTitleHovered.value = true,
                               onExit: (_) => _isTitleHovered.value = false,
@@ -354,6 +353,9 @@ class _HomeTrackHeaderState extends State<_HomeTrackHeader> {
                     ArtistNamesWidget(
                       onArtistLongPress: copyTrackText,
                       artists: meta.artists,
+                      alignment: centerHeader
+                          ? WrapAlignment.center
+                          : WrapAlignment.start,
                       maxLines: 1,
                       fontSize: widget.small
                           ? (widget.isNarrow ? 12 : 16)

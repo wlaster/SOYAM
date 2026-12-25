@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:m3e_core/m3e_core.dart';
@@ -212,13 +213,14 @@ class WaveSettingsPanel extends StatelessWidget {
                     const SizedBox(height: 24),
                     if (currentSeeds.isNotEmpty)
                       _buildActiveStations(context, currentSeeds),
+                    if (isNarrow) SizedBox(height: context.playerInset + 72),
                   ],
                 ),
               ),
               if (isNarrow)
                 Positioned(
                   right: 24,
-                  bottom: 32,
+                  bottom: 32 + context.playerInset,
                   child: FloatingActionButton(
                     onPressed: () {
                       unawaited(WaveController.startMyWave());
@@ -766,7 +768,9 @@ class _AllStationsSheetState extends State<_AllStationsSheet> {
                                   ),
                                   sliver: SliverToBoxAdapter(
                                     child: Text(
-                                      cat.title.toUpperCase(),
+                                      Platform.isAndroid
+                                          ? cat.title
+                                          : cat.title.toUpperCase(),
                                       style: TextStyle(
                                         color: Theme.of(context)
                                             .colorScheme
@@ -857,8 +861,10 @@ class _AllStationsSheetState extends State<_AllStationsSheet> {
                                   ),
                                 ),
                               ],
-                              const SliverPadding(
-                                padding: EdgeInsets.only(bottom: 40),
+                              SliverPadding(
+                                padding: EdgeInsets.only(
+                                  bottom: 40 + context.playerInset,
+                                ),
                               ),
                             ],
                           ),

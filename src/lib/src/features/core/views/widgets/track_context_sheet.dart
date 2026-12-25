@@ -8,6 +8,7 @@ import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/utils/cover_tint.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
 import 'package:yayma/src/rust/api/models.dart';
@@ -97,7 +98,7 @@ Future<void> showTrackContextSheet(
       return SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 8),
+          padding: EdgeInsets.only(bottom: sheetContext.playerInset + 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -181,7 +182,7 @@ Future<void> showTrackSubActionSheet(
       final content = SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 8),
+          padding: EdgeInsets.only(bottom: sheetContext.playerInset + 8),
           child: ValueListenableBuilder<int>(
             valueListenable: rebuildOn ?? _dummyRebuildVersions,
             builder: (sheetContext, _, _) {

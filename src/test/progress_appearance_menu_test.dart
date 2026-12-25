@@ -15,9 +15,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SignalBuilder(
-            builder: (context) => SettingsProgressAppearanceMenu(
-              selected: progressAppearanceSignal.value,
+          body: Center(
+            child: SignalBuilder(
+              builder: (context) => SettingsProgressAppearanceMenu(
+                selected: progressAppearanceSignal.value,
+              ),
             ),
           ),
         ),
@@ -26,7 +28,12 @@ void main() {
     expect(find.widgetWithText(TextButton, 'Стандартный'), findsOneWidget);
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, 'Android'));
+    final androidItem = find.widgetWithText(MenuItemButton, 'Android');
+    final buttonRect = tester.getRect(find.byType(TextButton));
+    final itemRect = tester.getRect(androidItem);
+    expect(itemRect.left, lessThan(buttonRect.left));
+    expect(itemRect.right, closeTo(buttonRect.right - 8, 1));
+    await tester.tap(androidItem);
     await tester.pumpAndSettle();
     expect(progressAppearanceSignal.value, ProgressAppearance.android);
     expect(find.widgetWithText(TextButton, 'Android'), findsOneWidget);

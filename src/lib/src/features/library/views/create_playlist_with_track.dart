@@ -43,6 +43,7 @@ Future<int?> promptCreatePlaylistWithTrack(
 }) async {
   final controller = TextEditingController();
   final title = await showDialog<String>(
+    useRootNavigator: false,
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: const Text('Новый плейлист'),

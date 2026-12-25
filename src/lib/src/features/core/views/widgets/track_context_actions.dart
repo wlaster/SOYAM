@@ -9,7 +9,6 @@ import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/audio_quality_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/lyrics_view.dart';
 import 'package:yayma/src/features/core/views/widgets/track_context_sheet.dart';
@@ -172,11 +171,7 @@ class TrackContextActions {
           label: 'О треке',
           icon: Icons.info_outline_rounded,
         ),
-        const TrackSheetAction(
-          value: 'audio_settings',
-          label: 'Настройки звука',
-          icon: Icons.tune_rounded,
-        ),
+
         if (downloaded.contains(trackId))
           const TrackSheetAction(
             value: 'delete_downloaded',
@@ -226,8 +221,7 @@ class TrackContextActions {
         );
       case 'about':
         TrackDetailsDialog.show(context, trackId);
-      case 'audio_settings':
-        await showAudioQualitySheet(context);
+
       case 'copy_link':
         final link = albumId != null
             ? 'https://music.yandex.ru/album/$albumId/track/$trackId'

@@ -5,6 +5,7 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
+import 'package:yayma/src/features/core/views/widgets/choice_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
@@ -20,12 +21,9 @@ class LyricsProvidersDialog extends StatefulWidget {
   static void show(BuildContext context) {
     if (Platform.isAndroid) {
       unawaited(
-        showModalBottomSheet<void>(
-          context: context,
-          useSafeArea: true,
-          isScrollControlled: true,
-          showDragHandle: true,
-          builder: (context) => const LyricsProvidersDialog(asSheet: true),
+        showChoicePanel<void>(
+          context,
+          (_) => const LyricsProvidersDialog(asSheet: true),
         ),
       );
       return;
@@ -95,35 +93,21 @@ class _LyricsProvidersDialogState extends State<LyricsProvidersDialog> {
     final cs = Theme.of(context).colorScheme;
 
     if (widget.asSheet) {
-      return SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.lyrics_rounded, color: cs.onSurface, size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Источники текста песен',
-                    style: TextStyle(
-                      color: cs.onSurface,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                    ),
-                  ),
-                ],
+      return ChoicePanel(
+        title: 'Источники текста песен',
+        description:
+            'Нажмите на источник, чтобы включить или отключить его. При поиске в первую очередь учитываются тексты с синхронизацией.',
+        children: [
+          if (_loading)
+            const Center(child: M3ELoadingIndicator())
+          else
+            for (final provider in _providers!)
+              ChoiceTile(
+                label: provider.name,
+                selected: provider.enabled,
+                onTap: () => unawaited(_toggle(provider, !provider.enabled)),
               ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: SingleChildScrollView(child: _buildContent(context)),
-              ),
-            ],
-          ),
-        ),
+        ],
       );
     }
 

@@ -6,6 +6,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
 import 'package:yayma/src/rust/api/content.dart' as rust;
 import 'package:yayma/src/rust/api/models.dart';
@@ -138,6 +139,7 @@ class _TrackDetailsDialogState extends State<TrackDetailsDialog> {
             const SizedBox(height: 16),
             Flexible(
               child: SingleChildScrollView(
+                padding: EdgeInsets.only(bottom: context.playerInset),
                 child: SizedBox(width: double.infinity, child: content),
               ),
             ),

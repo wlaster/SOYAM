@@ -5,6 +5,8 @@ import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 
 class ProgressAppearanceSlider extends StatefulWidget {
+  static const trackInset = 16.0;
+  static const waveStrokeWidth = 4.5;
   const ProgressAppearanceSlider({
     required this.appearance,
     required this.value,
@@ -121,7 +123,9 @@ class _ProgressAppearanceSliderState extends State<ProgressAppearanceSlider>
                 showValueIndicator: ShowValueIndicator.never,
               ),
               child: Slider(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: ProgressAppearanceSlider.trackInset,
+                ),
                 value: value,
                 max: max,
                 onChangeStart: onStart,
@@ -161,14 +165,14 @@ class _ProgressPainter extends CustomPainter {
   final Animation<double> amplitude;
   @override
   void paint(Canvas canvas, Size size) {
-    const left = 16.0;
-    final width = math.max(0, size.width - 32);
+    const left = ProgressAppearanceSlider.trackInset;
+    final width = math.max(0, size.width - 2 * left);
     final end = left + width * fraction.clamp(0, 1);
     final y = size.height / 2;
     final paint = Paint()
       ..isAntiAlias = true
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 4.5;
+      ..strokeWidth = ProgressAppearanceSlider.waveStrokeWidth;
     if (appearance == ProgressAppearance.android) {
       canvas.drawLine(
         Offset(end, y),

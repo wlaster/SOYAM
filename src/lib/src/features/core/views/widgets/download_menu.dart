@@ -60,6 +60,9 @@ class DownloadTargetMenu extends StatelessWidget {
     return IgnorePointer(
       ignoring: !isEnabled,
       child: AppContextMenu<DownloadMode>(
+        sheetTitle: 'Скачать',
+        sheetDescription:
+            'Выберите, куда сохранить трек для прослушивания без интернета.',
         items: const [
           AppContextMenuItem(
             value: DownloadMode.cache,

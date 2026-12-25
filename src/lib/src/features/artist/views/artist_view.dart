@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,7 +47,6 @@ class _ArtistViewState extends State<ArtistView> {
   late final SmoothScrollController _scrollController;
   EffectCleanup? _refreshSub;
   var _lastRefreshSeen = 0;
-  var _audienceRevision = 0;
 
   @override
   void initState() {
@@ -119,7 +119,6 @@ class _ArtistViewState extends State<ArtistView> {
   }
 
   Future<void> _handleRefresh() async {
-    setState(() => _audienceRevision++);
     await Future.wait([_loadInitial(), refreshLikedArtists()]);
   }
 
@@ -224,8 +223,6 @@ class _ArtistViewState extends State<ArtistView> {
             titleOffsetY: -8,
             title: artist.name,
             subtitleWidget: ArtistAudience(
-              key: ValueKey((artist.id, _audienceRevision)),
-              artistId: artist.id,
               yandexListeners: artist.monthlyListeners,
             ),
             secondarySubtitle: likesText,
@@ -260,20 +257,46 @@ class _ArtistViewState extends State<ArtistView> {
           slivers: [
             if (albums.isNotEmpty) ...[
               SliverToBoxAdapter(
-                child: CommonSectionTitle(
-                  title: 'Альбомы',
-                  padding: EdgeInsets.fromLTRB(
-                    context.horizontalPadding,
-                    36,
-                    context.horizontalPadding,
-                    16,
-                  ),
-                ),
+                child: Platform.isAndroid
+                    ? Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: context.horizontalPadding,
+                          vertical: 12,
+                        ),
+                        child: ShelfHeading(
+                          artists: false,
+                          count: albums.length,
+                          item: (i) {
+                            final a = albums[i];
+                            return (
+                              id: a.id,
+                              name: a.title,
+                              cover: a.coverUrl,
+                              detail: a.year?.toString(),
+                            );
+                          },
+                        ),
+                      )
+                    : CommonSectionTitle(
+                        title: 'Альбомы',
+                        padding: EdgeInsets.fromLTRB(
+                          context.horizontalPadding,
+                          36,
+                          context.horizontalPadding,
+                          16,
+                        ),
+                      ),
               ),
               SliverToBoxAdapter(
                 child: HorizontalShelf(
                   coverExtent: (context.isNarrow ? 132.0 : 160.0) - 16,
-                  padding: EdgeInsets.only(left: context.isNarrow ? 28 : 32),
+                  padding: EdgeInsets.only(
+                    left: Platform.isAndroid
+                        ? 0
+                        : context.isNarrow
+                        ? 28
+                        : 32,
+                  ),
                   height: (context.isNarrow ? 132.0 : 160.0) + 80,
                   itemCount: albums.length,
                   itemBuilder: (context, i) {

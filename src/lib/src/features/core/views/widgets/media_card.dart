@@ -83,13 +83,6 @@ class _CommonMediaCardState extends State<CommonMediaCard> {
                             borderRadius: BorderRadius.circular(
                               widget.isCircle ? widget.size / 2 : 16,
                             ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.4),
-                                blurRadius: 12,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
                           ),
                           child: AnimatedScale(
                             duration: const Duration(milliseconds: 200),

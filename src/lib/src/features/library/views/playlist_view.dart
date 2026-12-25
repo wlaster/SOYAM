@@ -259,11 +259,14 @@ class _PlaylistContentState extends State<_PlaylistContent> {
     return CommonDetailSliverLayout(
       onRefresh: widget.refresh,
       header: CommonDetailHeader(
-        type: 'Плейлист',
+        type: Platform.isAndroid ? null : 'Плейлист',
         actionsSpacing: 6,
         title: widget.playlist.title,
         coverUrl: widget.playlist.coverUrl,
         titleTrailing: AppContextMenu<String>(
+          sheetTitle: 'Плейлист',
+          sheetDescription:
+              'Измените название или доступ к плейлисту либо удалите его.',
           borderRadius: BorderRadius.circular(12),
           onSelected: (value) async {
             switch (value) {
@@ -466,12 +469,15 @@ class _PlaylistContentState extends State<_PlaylistContent> {
         else
           SliverPadding(
             padding: EdgeInsets.symmetric(
-              horizontal: context.horizontalPadding,
+              horizontal: Platform.isAndroid ? 0 : context.horizontalPadding,
             ),
             sliver: SliverReorderableList(
               itemBuilder: (context, index) {
                 final track = _localTracks[index];
-                return KeyedSubtree(
+                return Padding(
+                  padding: Platform.isAndroid
+                      ? MobileTrackLayout.rowPadding(index, _localTracks.length)
+                      : EdgeInsets.zero,
                   key: ValueKey('${track.id}_$index'),
                   child: _TrackTile(
                     track: track,
@@ -525,6 +531,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
     final controller = TextEditingController(text: playlist.title);
     try {
       await showDialog<void>(
+        useRootNavigator: false,
         context: context,
         builder: (context) {
           final cs = Theme.of(context).colorScheme;
@@ -569,6 +576,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
     PlaylistDetailsDto playlist,
   ) async {
     await showDialog<void>(
+      useRootNavigator: false,
       context: context,
       builder: (context) {
         final cs = Theme.of(context).colorScheme;
@@ -638,15 +646,20 @@ class _TrackTile extends StatelessWidget {
       artists: track.artists,
       albumId: track.albumId,
       sheetCoverUrl: track.coverUrl,
-      leading: SizedBox(
-        width: 84,
-        child: Row(
-          children: [
-            dragHandle,
-            AppCover(coverUrl: track.coverUrl),
-          ],
-        ),
-      ),
+      trailing: Platform.isAndroid && dragEnabled
+          ? SizedBox(width: 40, child: dragHandle)
+          : null,
+      leading: Platform.isAndroid
+          ? AppCover(coverUrl: track.coverUrl)
+          : SizedBox(
+              width: 84,
+              child: Row(
+                children: [
+                  dragHandle,
+                  AppCover(coverUrl: track.coverUrl),
+                ],
+              ),
+            ),
       durationMs: track.durationMs,
       isLiked: track.isLiked,
       hoverActions: [

@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/utils/search_terms.dart';
+import 'package:yayma/src/features/core/views/widgets/choice_sheet.dart';
 
 class AppContextMenuItem<T> {
   final T? value;
@@ -28,6 +31,8 @@ class AppContextMenuItem<T> {
 
 class AppContextMenu<T> extends StatelessWidget {
   final List<AppContextMenuItem<T>> items;
+  final String? sheetTitle;
+  final String? sheetDescription;
   final void Function(T value) onSelected;
   final Widget child;
   final Widget Function(VoidCallback toggle)? triggerBuilder;
@@ -44,6 +49,8 @@ class AppContextMenu<T> extends StatelessWidget {
     required this.items,
     required this.onSelected,
     required this.child,
+    this.sheetTitle,
+    this.sheetDescription,
     this.triggerBuilder,
     this.onOpen,
     this.onClose,
@@ -54,6 +61,36 @@ class AppContextMenu<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid && sheetTitle != null) {
+      Future<void> open() async {
+        onOpen?.call();
+        final result = await showChoiceSheet<T>(
+          context,
+          title: sheetTitle!,
+          description: sheetDescription,
+          selected: items.where((e) => e.isSelected).firstOrNull?.value,
+          options: [
+            for (final item in items)
+              if (item.value != null) (item.value as T, item.label),
+          ],
+        );
+        if (!context.mounted) return;
+        onClose?.call();
+        if (result != null) {
+          onSelected(result);
+        }
+      }
+
+      return triggerBuilder?.call(open) ??
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: open,
+              borderRadius: borderRadius,
+              child: child,
+            ),
+          );
+    }
     return MenuAnchor(
       animated: true,
       onOpen: onOpen,

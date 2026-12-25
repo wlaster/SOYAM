@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -81,15 +80,11 @@ class _FloatingNavBarState extends State<FloatingNavBar>
     return SignalBuilder(
       builder: (context) {
         final colorScheme = Theme.of(context).colorScheme;
-        final currentState = currentNavStateSignal.value;
-        final currentSection = currentState.section;
         final selectedRoot = currentRootSignal.value;
-        final isHome = currentSection == AppSection.home;
         final isAutoHideEnabled =
             !Platform.isAndroid && autoHideNavbarSignal.value;
         final isDesktop =
             Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-        final barColor = playerBarColorSignal.value;
 
         final isVisible =
             !isAutoHideEnabled ||
@@ -103,12 +98,39 @@ class _FloatingNavBarState extends State<FloatingNavBar>
         // viewPadding stays stable when the keyboard opens.
         final systemBottom = MediaQuery.viewPaddingOf(context).bottom;
 
-        final blurEnabled = blurEffectsEnabledSignal.value;
-        final useLyricsStyle =
-            currentNavStateSignal.value.section == AppSection.home &&
-            showLyricsSignal.value;
-        final alpha = blurEnabled ? (useLyricsStyle ? 0.61 : 0.67) : 0.88;
-
+        if (Platform.isAndroid) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              0,
+              AppSpacing.md,
+              systemBottom + 8,
+            ),
+            child: Material(
+              color: Color.alphaBlend(
+                colorScheme.primary.withValues(alpha: .08),
+                colorScheme.surfaceContainerHigh,
+              ).withValues(alpha: .94),
+              borderRadius: BorderRadius.circular(26),
+              child: SizedBox(
+                height: mobileNavigationHeight(
+                  compact: compactNavigationSignal.value,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: MobileDestinations(
+                        root: selectedRoot,
+                        compact: compactNavigationSignal.value,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+        final barColor = playerBarColorSignal.value.withValues(alpha: 0.88);
         final children = [
           if (isDesktop)
             MouseRegion(
@@ -213,44 +235,26 @@ class _FloatingNavBarState extends State<FloatingNavBar>
           child: CompositedTransformTarget(
             link: _layerLink,
             child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(AppRadius.xxxl),
+              width: isNarrow ? null : 64,
+              height: isNarrow ? 64 : null,
+              padding: EdgeInsets.symmetric(
+                vertical: isNarrow ? 0 : 12,
+                horizontal: isNarrow ? 12 : 0,
               ),
-              child: ClipRRect(
+              decoration: BoxDecoration(
+                color: barColor,
                 borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                child: BackdropFilter(
-                  enabled: blurEffectsEnabledSignal.value && !isHome,
-                  filter: ui.ImageFilter.blur(
-                    sigmaX: isHome ? 0 : 2,
-                    sigmaY: isHome ? 0 : 2,
-                  ),
-                  child: Container(
-                    width: isNarrow ? null : 64,
-                    height: isNarrow ? 64 : null,
-                    padding: EdgeInsets.symmetric(
-                      vertical: isNarrow ? 0 : 12,
-                      horizontal: isNarrow ? 12 : 0,
-                    ),
-                    decoration: BoxDecoration(
-                      color: barColor.withValues(alpha: alpha),
-                      borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                      border: Border.all(
-                        color: colorScheme.onSurface.withValues(alpha: 0.1),
-                      ),
-                    ),
-                    child: isNarrow
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: children,
-                          )
-                        : Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: children,
-                          ),
-                  ),
+                border: Border.all(
+                  color: colorScheme.onSurface.withValues(alpha: 0.1),
                 ),
               ),
+              child: isNarrow
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: children,
+                    )
+                  : Column(mainAxisSize: MainAxisSize.min, children: children),
             ),
           ),
         );
@@ -298,7 +302,7 @@ class _FloatingNavBarState extends State<FloatingNavBar>
                         isSelected: true,
                         onTap: () {},
                       ),
-                      color: barColor.withValues(alpha: alpha),
+                      color: barColor,
                       child: panel,
                     ),
             ),
@@ -315,6 +319,88 @@ class _FloatingNavBarState extends State<FloatingNavBar>
     _overlayEntry?.remove();
     _overlayEntry = null;
     super.dispose();
+  }
+}
+
+double mobileNavigationHeight({required bool compact}) => compact ? 48 : 68;
+
+class MobileDestinations extends StatelessWidget {
+  const MobileDestinations({
+    required this.root,
+    this.compact = false,
+    super.key,
+  });
+  final bool compact;
+  final AppSection root;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget tab(AppSection section, IconData icon, String label) {
+      final active =
+          root == section ||
+          (section == AppSection.liked && root == AppSection.playlists);
+      return Expanded(
+        child: Semantics(
+          selected: active,
+          label: compact ? label : null,
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: () => setSection(section),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Center(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    width: active ? 56 : 40,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: active ? cs.primaryContainer : Colors.transparent,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 22,
+                      color: active
+                          ? cs.onPrimaryContainer
+                          : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (!compact) ...[
+                  const SizedBox(height: 3),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: active ? cs.primary : cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        tab(AppSection.home, Icons.home_rounded, 'Главная'),
+        tab(AppSection.search, Icons.search_rounded, 'Поиск'),
+        tab(AppSection.liked, Icons.library_music_rounded, 'Библиотека'),
+      ],
+    );
   }
 }
 

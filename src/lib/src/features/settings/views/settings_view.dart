@@ -6,22 +6,31 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:yayma/src/app/init.dart';
 import 'package:yayma/src/app/session.dart';
+import 'package:yayma/src/features/auth/views/yandex_id_view.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/core/services/global_hotkey_service.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
+import 'package:yayma/src/features/core/views/widgets/audio_quality_sheet.dart';
+import 'package:yayma/src/features/core/views/widgets/choice_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
+import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
+import 'package:yayma/src/features/playback/providers/lyrics_provider.dart';
+import 'package:yayma/src/features/playback/providers/playback_provider.dart'
+    show PlaybackController, audioQualitySignal;
 import 'package:yayma/src/features/settings/views/ai_content_reduction_setting.dart';
 import 'package:yayma/src/features/settings/views/lyrics_providers_dialog.dart';
 import 'package:yayma/src/features/settings/views/update_dialog.dart';
 import 'package:yayma/src/rust/api/audio_fx.dart' as audio_settings;
 import 'package:yayma/src/rust/api/content.dart' as rust;
+import 'package:yayma/src/rust/api/models.dart' show AudioQuality;
 import 'package:yayma/src/rust/api/recommendations.dart' as recommendations;
 import 'package:yayma/src/rust/api/simple.dart' as simple;
 
@@ -54,6 +63,9 @@ class _SettingsViewState extends State<SettingsView> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid) {
+      unawaited(refreshLyricsProviderSettings());
+    }
     _adultContentSignal = futureSignal(
       () async =>
           await runRustFetch(
@@ -153,14 +165,6 @@ class _SettingsViewState extends State<SettingsView> {
     }
   }
 
-  Future<void> _toggleBlurEffects(bool enabled) async {
-    blurEffectsEnabledSignal.value = enabled;
-    final ctx = appContextSignal.value;
-    if (ctx != null) {
-      await simple.setBlurEffectsEnabled(ctx: ctx, enabled: enabled);
-    }
-  }
-
   Future<void> _pickPath() async {
     final result = await FilePicker.getDirectoryPath();
     if (result != null) {
@@ -209,107 +213,229 @@ class _SettingsViewState extends State<SettingsView> {
 
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: CustomScrollView(
-        controller: _scrollController,
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                isNarrow ? 20 : 40,
-                isNarrow ? 16 : 40,
-                isNarrow ? 20 : 40,
-                isNarrow ? 20 : 40,
-              ),
-              child: const CommonPageTitle(title: 'Настройки'),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: context.horizontalPadding,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const _SectionTitle(title: 'Загрузки'),
-                  const SizedBox(height: 20),
-                  SignalBuilder(
-                    builder: (context) {
-                      final path = _pathSignal.value;
-                      return _SettingItem(
-                        title: 'Путь для сохранения треков',
-                        subtitle: path.value ?? 'По умолчанию (Загрузки)',
-                        icon: Icons.folder_open_rounded,
-                        onTap: () => unawaited(_pickPath()),
-                      );
-                    },
+      body: ScrollHeader(
+        header: Platform.isAndroid
+            ? const Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    MobileBackButton(onPressed: closeMobileSettings),
+                    SizedBox(width: 8),
+                    Expanded(child: CommonPageTitle(title: 'Настройки')),
+                  ],
+                ),
+              )
+            : const SizedBox.shrink(),
+        body: Builder(
+          builder: (bodyContext) => CustomScrollView(
+            controller: _scrollController,
+            slivers: [
+              if (Platform.isAndroid)
+                SliverToBoxAdapter(
+                  child: SizedBox(height: bodyContext.headerInset),
+                ),
+              if (!Platform.isAndroid)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      isNarrow ? 20 : 40,
+                      isNarrow ? 16 : 40,
+                      isNarrow ? 20 : 40,
+                      isNarrow ? 20 : 40,
+                    ),
+                    child: const CommonPageTitle(title: 'Настройки'),
                   ),
-                  SignalBuilder(
-                    builder: (context) {
-                      final format = _formatSignal.value.value;
-                      return _SettingItem(
-                        title: 'Формат аудиофайла',
-                        subtitle: format == null || format == 'auto'
-                            ? 'Авто учитывает качество воспроизведения'
-                            : 'Только выбранный формат, если он доступен',
-                        icon: Icons.audio_file_rounded,
-                        onTap: format == null ? null : () {},
-                        trailing: _SettingsChoiceMenu<String>(
-                          selected: format ?? 'auto',
-                          options: const [
-                            ('auto', 'Авто'),
-                            ('mp3', 'MP3'),
-                            ('flac', 'FLAC'),
-                          ],
-                          onSelected: format == null
-                              ? null
-                              : (value) async {
-                                  if (value == format) return;
-                                  if (await runRustAction(
-                                    (ctx) => rust.setDownloadFormat(
-                                      ctx: ctx,
-                                      format: value,
+                ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: Platform.isAndroid
+                        ? AppSpacing.md
+                        : context.horizontalPadding,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (Platform.isAndroid)
+                        SignalBuilder(
+                          builder: (context) {
+                            final account = accountSignal();
+                            if (account == null) {
+                              return const SizedBox.shrink();
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const _SectionTitle(title: 'Аккаунт'),
+                                const SizedBox(height: 20),
+                                _SettingItem(
+                                  icon: Icons.person_rounded,
+                                  leading: ClipOval(
+                                    child: RustCachedImage(
+                                      imageUrl: account.avatarUrl,
+                                      width: 36,
+                                      height: 36,
+                                      placeholder: const Icon(
+                                        Icons.person_rounded,
+                                      ),
+                                      errorWidget: const Icon(
+                                        Icons.person_rounded,
+                                      ),
                                     ),
-                                  )) {
-                                    await _formatSignal.refresh();
-                                  }
-                                },
+                                  ),
+                                  title:
+                                      account.displayName ??
+                                      account.fullName ??
+                                      account.login,
+                                  subtitle: account.login,
+                                  trailing: const SizedBox.shrink(),
+                                ),
+                                _SettingItem(
+                                  icon: Icons.badge_outlined,
+                                  title: 'Управление аккаунтом',
+                                  subtitle: 'Яндекс ID',
+                                  onTap: () => Navigator.push<void>(
+                                    context,
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          const YandexIdView(fullscreen: true),
+                                    ),
+                                  ),
+                                ),
+                                _SettingItem(
+                                  icon: Icons.logout_rounded,
+                                  title: 'Выйти из аккаунта',
+                                  subtitle:
+                                      'Завершить сеанс на этом устройстве',
+                                  onTap: () async {
+                                    final confirmed = await showDialog<bool>(
+                                      useRootNavigator: !Platform.isAndroid,
+                                      context: context,
+                                      builder: (dialog) => AlertDialog(
+                                        title: const Text('Выйти из аккаунта?'),
+                                        content: const Text(
+                                          'Для доступа к библиотеке потребуется снова войти.',
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(dialog, false),
+                                            child: const Text('Отмена'),
+                                          ),
+                                          FilledButton(
+                                            onPressed: () =>
+                                                Navigator.pop(dialog, true),
+                                            child: const Text('Выйти'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirmed == true && context.mounted) {
+                                      await AppInit.logout();
+                                    }
+                                  },
+                                ),
+                                const SizedBox(height: 24),
+                              ],
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 32),
-                  const _SectionTitle(title: 'Визуальные эффекты'),
-                  const SizedBox(height: 20),
-                  SignalBuilder(
-                    builder: (context) {
-                      final enabled = vibeVisibleSignal.value;
-                      return _SettingItem(
-                        title: 'Показывать волну',
-                        subtitle: 'Динамический фон, реагирующий на музыку',
-                        icon: Icons.waves_rounded,
-                        onTap: () => unawaited(_toggleVibeVisibility(!enabled)),
-                        trailing: Switch(
-                          value: enabled,
-                          onChanged: (value) =>
-                              unawaited(_toggleVibeVisibility(value)),
+                      const _SectionTitle(title: 'Загрузки'),
+                      const SizedBox(height: 20),
+                      SignalBuilder(
+                        builder: (context) {
+                          final path = _pathSignal.value;
+                          return _SettingItem(
+                            title: 'Путь для сохранения треков',
+                            subtitle: path.value ?? 'По умолчанию (Загрузки)',
+                            icon: Icons.folder_open_rounded,
+                            onTap: () => unawaited(_pickPath()),
+                          );
+                        },
+                      ),
+                      SignalBuilder(
+                        builder: (context) {
+                          final format = _formatSignal.value.value;
+                          return _ChoiceSetting<String>(
+                            title: 'Формат аудиофайла',
+                            description:
+                                'Выберите формат для загрузки треков. В режиме «Авто» он зависит от качества воспроизведения.',
+                            icon: Icons.audio_file_rounded,
+                            selected: format ?? 'auto',
+                            options: const [
+                              ('auto', 'Авто'),
+                              ('mp3', 'MP3'),
+                              ('flac', 'FLAC'),
+                            ],
+                            onSelected: format == null
+                                ? null
+                                : (value) async {
+                                    if (value == format) return;
+                                    if (await runRustAction(
+                                      (ctx) => rust.setDownloadFormat(
+                                        ctx: ctx,
+                                        format: value,
+                                      ),
+                                    )) {
+                                      await _formatSignal.refresh();
+                                    }
+                                  },
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 32),
+                      const _SectionTitle(title: 'Визуальные эффекты'),
+                      const SizedBox(height: 20),
+                      if (Platform.isAndroid) ...[
+                        SignalBuilder(
+                          builder: (context) {
+                            final compact = compactNavigationSignal.value;
+                            return _SettingItem(
+                              title: 'Компактный режим',
+                              subtitle:
+                                  'Уменьшить высоту нижней панели и скрыть подписи',
+                              icon: Icons.view_compact_rounded,
+                              onTap: () => unawaited(
+                                setCompactNavigation(compact: !compact),
+                              ),
+                              trailing: Switch(
+                                value: compact,
+                                onChanged: (value) => unawaited(
+                                  setCompactNavigation(compact: value),
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SignalBuilder(
-                    builder: (context) {
-                      final scale = vibeRenderScaleSignal.value;
-                      return _SettingItem(
-                        title: 'Разрешение волны',
-                        subtitle:
-                            '${(scale * 100).round()}% — выше качество, выше нагрузка',
-                        icon: Icons.high_quality_rounded,
-                        onTap: () {},
-                        trailing: SizedBox(
-                          width: isNarrow ? 120 : 200,
-                          child: Slider(
+                        const SizedBox(height: 8),
+                      ],
+                      SignalBuilder(
+                        builder: (context) {
+                          final enabled = vibeVisibleSignal.value;
+                          return _SettingItem(
+                            title: 'Показывать волну',
+                            subtitle: Platform.isAndroid
+                                ? 'Динамический фон и размытие интерфейса'
+                                : 'Динамический фон, реагирующий на музыку',
+                            icon: Icons.waves_rounded,
+                            onTap: () =>
+                                unawaited(_toggleVibeVisibility(!enabled)),
+                            trailing: Switch(
+                              value: enabled,
+                              onChanged: (value) =>
+                                  unawaited(_toggleVibeVisibility(value)),
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      SignalBuilder(
+                        builder: (context) {
+                          final scale = vibeRenderScaleSignal.value;
+                          final slider = Slider(
                             value: scale,
                             min: minVibeRenderScale,
                             max: maxVibeRenderScale,
@@ -322,246 +448,326 @@ class _SettingsViewState extends State<SettingsView> {
                                 : null,
                             onChangeEnd: (value) =>
                                 unawaited(_saveVibeRenderScale(value)),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SignalBuilder(
-                    builder: (context) {
-                      final enabled = blurEffectsEnabledSignal.value;
-                      return _SettingItem(
-                        title: 'Размытие интерфейса',
-                        subtitle: 'Размывать фон под панелями управления',
-                        icon: Icons.blur_on_rounded,
-                        onTap: () => unawaited(_toggleBlurEffects(!enabled)),
-                        trailing: Switch(
-                          value: enabled,
-                          onChanged: (value) =>
-                              unawaited(_toggleBlurEffects(value)),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SignalBuilder(
-                    builder: (context) => _SettingItem(
-                      title: 'Вид бегущей полосы',
-                      subtitle: 'Оформление полосы воспроизведения',
-                      icon: Icons.graphic_eq_rounded,
-                      onTap: () {},
-                      trailing: SettingsProgressAppearanceMenu(
-                        selected: progressAppearanceSignal.value,
+                          );
+                          if (Platform.isAndroid) {
+                            return _WideSlider(
+                              title: 'Разрешение волны',
+                              icon: Icons.high_quality_rounded,
+                              label: slider.label!,
+                              slider: slider,
+                            );
+                          }
+
+                          return _SettingItem(
+                            title: 'Разрешение волны',
+                            subtitle:
+                                '${(scale * 100).round()}% — выше качество, выше нагрузка',
+                            icon: Icons.high_quality_rounded,
+                            onTap: () {},
+                            trailing: SizedBox(
+                              width: isNarrow ? 120 : 200,
+                              child: slider,
+                            ),
+                          );
+                        },
                       ),
-                    ),
-                  ),
-                  if (context.isDesktop) ...[
-                    const SizedBox(height: 32),
-                    const _SectionTitle(title: 'Горячие клавиши'),
-                    const SizedBox(height: 20),
-                    _SettingItem(
-                      title: 'Управление горячими клавишами',
-                      subtitle:
-                          'Глобальные сочетания клавиш, работающие вне окна',
-                      icon: Icons.keyboard_command_key_rounded,
-                      onTap: () => unawaited(
-                        showDialog<void>(
-                          context: context,
-                          builder: (context) => const _GlobalHotkeysDialog(),
+                      const SizedBox(height: 8),
+                      SignalBuilder(
+                        builder: (context) => _ChoiceSetting<ProgressAppearance>(
+                          title: 'Вид бегущей полосы',
+                          description:
+                              'Выберите, как будет выглядеть шкала прогресса в плеере.',
+                          icon: Icons.graphic_eq_rounded,
+                          selected: progressAppearanceSignal.value,
+                          options: SettingsProgressAppearanceMenu._styles,
+                          onSelected: (value) =>
+                              unawaited(setProgressAppearance(value)),
                         ),
                       ),
-                    ),
-                  ],
-                  if (context.isDesktop) ...[
-                    const SizedBox(height: 32),
-                    const _SectionTitle(title: 'Внешний вид'),
-                    const SizedBox(height: 20),
-                    SignalBuilder(
-                      builder: (context) {
-                        final enabled = _customTitlebarSignal.value;
-                        return _SettingItem(
-                          title: 'Собственная рамка окна',
-                          subtitle: 'Отключает стандартную рамку ОС',
-                          icon: Icons.web_asset_rounded,
-                          onTap: () => unawaited(
-                            _toggleCustomTitlebar(!(enabled.value ?? false)),
-                          ),
-                          trailing: Switch(
-                            value: enabled.value ?? false,
-                            onChanged: (v) =>
-                                unawaited(_toggleCustomTitlebar(v)),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    SignalBuilder(
-                      builder: (context) {
-                        final enabled = _autoHideNavbarSignal.value;
-                        return _SettingItem(
-                          title: 'Скрывать боковую панель',
+                      if (context.isDesktop) ...[
+                        const SizedBox(height: 32),
+                        const _SectionTitle(title: 'Горячие клавиши'),
+                        const SizedBox(height: 20),
+                        _SettingItem(
+                          title: 'Управление горячими клавишами',
                           subtitle:
-                              'Автоматически скрывать навигацию на всех страницах',
-                          icon: Icons.vertical_split_rounded,
+                              'Глобальные сочетания клавиш, работающие вне окна',
+                          icon: Icons.keyboard_command_key_rounded,
                           onTap: () => unawaited(
-                            _toggleAutoHideNavbar(!(enabled.value ?? false)),
+                            showDialog<void>(
+                              useRootNavigator: false,
+                              context: context,
+                              builder: (context) =>
+                                  const _GlobalHotkeysDialog(),
+                            ),
                           ),
-                          trailing: Switch(
-                            value: enabled.value ?? false,
-                            onChanged: (v) =>
-                                unawaited(_toggleAutoHideNavbar(v)),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 32),
-                  ],
-                  const _SectionTitle(title: 'Система'),
-                  const SizedBox(height: 20),
-                  const _AudioSlider(crossfade: true),
-                  const SizedBox(height: 8),
-                  const _AudioSlider(crossfade: false),
-                  if (context.isDesktop) ...[
-                    const SizedBox(height: 8),
-                    SignalBuilder(
-                      builder: (context) {
-                        final enabled = _closeToTraySignal.value;
-                        return _SettingItem(
-                          title: 'Сворачивать в трей при закрытии',
-                          subtitle:
-                              'При нажатии на крестик приложение будет скрыто в трей',
-                          icon: Icons.window_rounded,
-                          onTap: () => unawaited(
-                            _toggleCloseToTray(!(enabled.value ?? true)),
-                          ),
-                          trailing: Switch(
-                            value: enabled.value ?? true,
-                            onChanged: (v) => unawaited(_toggleCloseToTray(v)),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                  const SizedBox(height: 32),
-                  const _SectionTitle(title: 'Рекомендации'),
-                  const SizedBox(height: 20),
-                  AiContentReductionSetting(
-                    read: () async {
-                      final ctx = appContextSignal.value;
-                      if (ctx == null) throw StateError('Not signed in');
-                      return await recommendations.getAiContentReduction(
-                        ctx: ctx,
-                      );
-                    },
-                    write: ({required enabled}) async {
-                      final ctx = appContextSignal.value;
-                      if (ctx == null) throw StateError('Not signed in');
-                      return await recommendations.setAiContentReduction(
-                        ctx: ctx,
-                        enabled: enabled,
-                      );
-                    },
-                    onSaveError: () => showAppError(
-                      'Не удалось сохранить «Меньше ИИ». Проверьте подключение и повторите.',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SignalBuilder(
-                    builder: (context) {
-                      final enabled = _adultContentSignal.value.value ?? true;
-                      return _SettingItem(
-                        title: 'Взрослый контент',
-                        subtitle:
-                            'При выключении треки с пометкой explicit пропускаются',
-                        icon: Icons.explicit_rounded,
-                        trailing: Switch(
-                          value: enabled,
-                          onChanged: (value) async {
-                            final ok = await runRustAction(
-                              (ctx) => audio_settings.setAdultContentEnabled(
-                                ctx: ctx,
-                                enabled: value,
+                        ),
+                      ],
+                      if (context.isDesktop) ...[
+                        const SizedBox(height: 32),
+                        const _SectionTitle(title: 'Внешний вид'),
+                        const SizedBox(height: 20),
+                        SignalBuilder(
+                          builder: (context) {
+                            final enabled = _customTitlebarSignal.value;
+                            return _SettingItem(
+                              title: 'Собственная рамка окна',
+                              subtitle: 'Отключает стандартную рамку ОС',
+                              icon: Icons.web_asset_rounded,
+                              onTap: () => unawaited(
+                                _toggleCustomTitlebar(
+                                  !(enabled.value ?? false),
+                                ),
+                              ),
+                              trailing: Switch(
+                                value: enabled.value ?? false,
+                                onChanged: (v) =>
+                                    unawaited(_toggleCustomTitlebar(v)),
                               ),
                             );
-                            if (ok) await _adultContentSignal.refresh();
                           },
                         ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 32),
-                  const _SectionTitle(title: 'Тексты песен'),
-                  const SizedBox(height: 20),
-                  _SettingItem(
-                    title: 'Источники текста песен',
-                    subtitle: 'Включенные источники для поиска текста.',
-                    icon: Icons.lyrics_rounded,
-                    onTap: () => LyricsProvidersDialog.show(context),
-                  ),
-                  const SizedBox(height: 32),
-                  const _SectionTitle(title: 'Кэш'),
-                  const SizedBox(height: 20),
-                  SignalBuilder(
-                    builder: (context) {
-                      final size = _cacheSizeSignal.value;
-                      return _SettingItem(
-                        title: 'Очистить кэш изображений и данных',
-                        subtitle: size.map(
-                          data: (d) => 'Занято: ${_formatBytes(d)}',
-                          error: (e, s) => 'Ошибка при получении размера',
-                          loading: () => 'Подсчет...',
+                        const SizedBox(height: 8),
+                        SignalBuilder(
+                          builder: (context) {
+                            final enabled = _autoHideNavbarSignal.value;
+                            return _SettingItem(
+                              title: 'Скрывать боковую панель',
+                              subtitle:
+                                  'Автоматически скрывать навигацию на всех страницах',
+                              icon: Icons.vertical_split_rounded,
+                              onTap: () => unawaited(
+                                _toggleAutoHideNavbar(
+                                  !(enabled.value ?? false),
+                                ),
+                              ),
+                              trailing: Switch(
+                                value: enabled.value ?? false,
+                                onChanged: (v) =>
+                                    unawaited(_toggleAutoHideNavbar(v)),
+                              ),
+                            );
+                          },
                         ),
-                        icon: Icons.image_not_supported_rounded,
-                        onTap: () => unawaited(_clearCache()),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SignalBuilder(
-                    builder: (context) {
-                      final size = _trackCacheSizeSignal.value;
-                      return _SettingItem(
-                        title: 'Удалить скачанные треки',
-                        subtitle: size.map(
-                          data: (d) => 'Занято: ${_formatBytes(d)}',
-                          error: (e, s) => 'Ошибка при получении размера',
-                          loading: () => 'Подсчет...',
+                        const SizedBox(height: 32),
+                      ],
+                      const _SectionTitle(title: 'Система'),
+                      const SizedBox(height: 20),
+                      if (Platform.isAndroid) ...[
+                        SignalBuilder(
+                          builder: (context) => _ChoiceSetting<AudioQuality>(
+                            title: 'Качество звука',
+                            description:
+                                'Чем выше качество, тем больше трафика расходуется при прослушивании онлайн.',
+                            icon: Icons.high_quality_rounded,
+                            selected: audioQualitySignal.value,
+                            options: const [
+                              (AudioQuality.low, 'Низкое (LQ)'),
+                              (AudioQuality.normal, 'Стандартное (NQ)'),
+                              (AudioQuality.high, 'Высокое (HQ)'),
+                            ],
+                            onSelected: (value) =>
+                                unawaited(PlaybackController.setQuality(value)),
+                          ),
                         ),
-                        icon: Icons.music_off_rounded,
-                        onTap: () => unawaited(_clearTrackCache()),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 32),
-                  const _SectionTitle(title: 'О приложении'),
-                  const SizedBox(height: 20),
-                  _AboutAppCard(versionSignal: _versionSignal),
-                  const SizedBox(height: 8),
-                  SignalBuilder(
-                    builder: (context) {
-                      final enabled = _updateCheckSignal.value;
-                      return _SettingItem(
-                        title: 'Проверка обновлений при запуске',
-                        subtitle:
-                            'Проверять наличие новых версий на GitHub при запуске',
-                        icon: Icons.system_update_rounded,
-                        onTap: () => unawaited(
-                          _toggleUpdateCheck(!(enabled.value ?? true)),
+                        const SizedBox(height: 8),
+                        _SettingItem(
+                          title: 'Эквалайзер',
+                          subtitle: 'Частоты, пресеты и эффекты',
+                          icon: Icons.equalizer_rounded,
+                          onTap: () => openEqualizerPage(context),
                         ),
-                        trailing: Switch(
-                          value: enabled.value ?? true,
-                          onChanged: (v) => unawaited(_toggleUpdateCheck(v)),
+                        const SizedBox(height: 8),
+                      ],
+                      const _AudioSlider(crossfade: true),
+                      const SizedBox(height: 8),
+                      const _AudioSlider(crossfade: false),
+                      if (context.isDesktop) ...[
+                        const SizedBox(height: 8),
+                        SignalBuilder(
+                          builder: (context) {
+                            final enabled = _closeToTraySignal.value;
+                            return _SettingItem(
+                              title: 'Сворачивать в трей при закрытии',
+                              subtitle:
+                                  'При нажатии на крестик приложение будет скрыто в трей',
+                              icon: Icons.window_rounded,
+                              onTap: () => unawaited(
+                                _toggleCloseToTray(!(enabled.value ?? true)),
+                              ),
+                              trailing: Switch(
+                                value: enabled.value ?? true,
+                                onChanged: (v) =>
+                                    unawaited(_toggleCloseToTray(v)),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
+                      ],
+                      const SizedBox(height: 32),
+                      const _SectionTitle(title: 'Рекомендации'),
+                      const SizedBox(height: 20),
+                      AiContentReductionSetting(
+                        read: () async {
+                          final ctx = appContextSignal.value;
+                          if (ctx == null) throw StateError('Not signed in');
+                          return await recommendations.getAiContentReduction(
+                            ctx: ctx,
+                          );
+                        },
+                        write: ({required enabled}) async {
+                          final ctx = appContextSignal.value;
+                          if (ctx == null) throw StateError('Not signed in');
+                          return await recommendations.setAiContentReduction(
+                            ctx: ctx,
+                            enabled: enabled,
+                          );
+                        },
+                        onSaveError: () => showAppError(
+                          'Не удалось сохранить «Меньше ИИ». Проверьте подключение и повторите.',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SignalBuilder(
+                        builder: (context) {
+                          final enabled =
+                              _adultContentSignal.value.value ?? true;
+                          return _SettingItem(
+                            title: 'Взрослый контент',
+                            subtitle:
+                                'При выключении треки с пометкой explicit пропускаются',
+                            icon: Icons.explicit_rounded,
+                            trailing: Switch(
+                              value: enabled,
+                              onChanged: (value) async {
+                                final ok = await runRustAction(
+                                  (ctx) =>
+                                      audio_settings.setAdultContentEnabled(
+                                        ctx: ctx,
+                                        enabled: value,
+                                      ),
+                                );
+                                if (ok) await _adultContentSignal.refresh();
+                              },
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 32),
+                      const _SectionTitle(title: 'Тексты песен'),
+                      const SizedBox(height: 20),
+                      SignalBuilder(
+                        builder: (context) {
+                          final sources = enabledLyricsSourcesSignal.value;
+                          return _SettingItem(
+                            title: 'Источники текста песен',
+                            subtitle: !Platform.isAndroid
+                                ? 'Включенные источники для поиска текста.'
+                                : sources.isEmpty
+                                ? 'Нет выбранных источников'
+                                : sources
+                                      .map((id) => lyricsSources[id] ?? id)
+                                      .join(', '),
+                            icon: Icons.lyrics_rounded,
+                            onTap: () => LyricsProvidersDialog.show(context),
+                          );
+                        },
+                      ),
+                      if (context.isDesktop) ...[
+                        const SizedBox(height: 8),
+                        SignalBuilder(
+                          builder: (context) => _SettingItem(
+                            title: 'Расположение текста',
+                            subtitle: 'Выравнивание строк на главном экране',
+                            icon: Icons.format_align_center_rounded,
+                            trailing: _SettingsChoiceMenu<LyricsAlignment>(
+                              selected: lyricsAlignmentSignal.value,
+                              options: const [
+                                (LyricsAlignment.left, 'По левому краю'),
+                                (LyricsAlignment.center, 'По центру'),
+                                (LyricsAlignment.right, 'По правому краю'),
+                              ],
+                              onSelected: (value) =>
+                                  unawaited(setLyricsAlignment(value)),
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 32),
+                      const _SectionTitle(title: 'Кэш'),
+                      const SizedBox(height: 20),
+                      SignalBuilder(
+                        builder: (context) {
+                          final size = _cacheSizeSignal.value;
+                          return _SettingItem(
+                            title: 'Очистить кэш изображений и данных',
+                            subtitle: size.map(
+                              data: (d) => 'Занято: ${_formatBytes(d)}',
+                              error: (e, s) => 'Ошибка при получении размера',
+                              loading: () => 'Подсчет...',
+                            ),
+                            icon: Icons.image_not_supported_rounded,
+                            onTap: () => unawaited(_clearCache()),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      SignalBuilder(
+                        builder: (context) {
+                          final size = _trackCacheSizeSignal.value;
+                          return _SettingItem(
+                            title: 'Удалить скачанные треки',
+                            subtitle: size.map(
+                              data: (d) => 'Занято: ${_formatBytes(d)}',
+                              error: (e, s) => 'Ошибка при получении размера',
+                              loading: () => 'Подсчет...',
+                            ),
+                            icon: Icons.music_off_rounded,
+                            onTap: () => unawaited(_clearTrackCache()),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 32),
+                      const _SectionTitle(title: 'О приложении'),
+                      const SizedBox(height: 20),
+                      _AboutAppCard(versionSignal: _versionSignal),
+                      const SizedBox(height: 8),
+                      SignalBuilder(
+                        builder: (context) {
+                          final enabled = _updateCheckSignal.value;
+                          return _SettingItem(
+                            title: Platform.isAndroid
+                                ? 'Проверять при запуске'
+                                : 'Проверка обновлений при запуске',
+                            subtitle: Platform.isAndroid
+                                ? 'Искать новые версии SOYAM'
+                                : 'Проверять наличие новых версий на GitHub при запуске',
+                            icon: Icons.system_update_rounded,
+                            onTap: () => unawaited(
+                              _toggleUpdateCheck(!(enabled.value ?? true)),
+                            ),
+                            trailing: Switch(
+                              value: enabled.value ?? true,
+                              onChanged: (v) =>
+                                  unawaited(_toggleUpdateCheck(v)),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: context.playerInset > 0
+                      ? context.playerInset + 16
+                      : 60,
+                ),
+              ),
+            ],
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 60)),
-        ],
+        ),
       ),
     );
   }
@@ -1117,6 +1323,99 @@ class _AboutAppCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isNarrow = context.isNarrow;
+    if (Platform.isAndroid) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              gradient: LinearGradient(
+                colors: [
+                  cs.primaryContainer.withValues(alpha: .58),
+                  cs.surfaceContainer,
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Image.asset(
+                      'assets/icons/logo.webp',
+                      width: 54,
+                      height: 54,
+                      fit: BoxFit.contain,
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'SOYAM',
+                            style: TextStyle(
+                              color: cs.onSurface,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 23,
+                            ),
+                          ),
+                          SignalBuilder(
+                            builder: (context) => Text(
+                              versionSignal.value.map(
+                                data: (v) => 'Версия $v · Android',
+                                error: (_, _) => 'Android',
+                                loading: () => 'Android',
+                              ),
+                              style: TextStyle(
+                                color: cs.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Независимый клиент Яндекс Музыки с открытым исходным кодом. Проект не связан с Яндексом.',
+                  style: TextStyle(
+                    color: cs.onSurfaceVariant,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => UpdateDialog.show(context),
+                  icon: const Icon(Icons.system_update_rounded, size: 20),
+                  label: const Text('Проверить обновления'),
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _SettingItem(
+            title: 'Исходный код',
+            subtitle: 'Открыть проект на GitHub',
+            icon: Icons.code_rounded,
+            onTap: () => unawaited(_openRepo()),
+            trailing: Icon(
+              Icons.open_in_new_rounded,
+              color: cs.onSurfaceVariant,
+              size: 20,
+            ),
+          ),
+        ],
+      );
+    }
     final logoSize = isNarrow ? 56.0 : 68.0;
 
     return SizedBox(
@@ -1268,6 +1567,103 @@ class _AboutAppCard extends StatelessWidget {
   }
 }
 
+class _SettingIcon extends StatelessWidget {
+  const _SettingIcon(this.icon);
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) {
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final isNarrow = context.isNarrow;
+    return Container(
+      padding: EdgeInsets.all(isNarrow ? 8 : 10),
+      decoration: BoxDecoration(
+        color: primaryColor.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      child: Icon(icon, color: primaryColor, size: isNarrow ? 20 : 22),
+    );
+  }
+}
+
+class _WideSlider extends StatelessWidget {
+  const _WideSlider({
+    required this.title,
+    required this.icon,
+    required this.label,
+    required this.slider,
+  });
+  final String title;
+  final String label;
+  final IconData icon;
+  final Slider slider;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final enabled = slider.onChanged != null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 2),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              _SettingIcon(icon),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: .1),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: enabled ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 12,
+              trackShape: const GappedSliderTrackShape(),
+              trackGap: 5,
+              thumbShape: const HandleThumbShape(),
+              thumbSize: const WidgetStatePropertyAll(Size(5, 32)),
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 18),
+              activeTrackColor: cs.primary,
+              inactiveTrackColor: cs.surfaceContainerHighest,
+              thumbColor: cs.primary,
+              activeTickMarkColor: cs.onPrimary.withValues(alpha: .55),
+              inactiveTickMarkColor: cs.onSurfaceVariant.withValues(alpha: .45),
+              showValueIndicator: ShowValueIndicator.never,
+            ),
+            child: slider,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _AudioSlider extends StatefulWidget {
   const _AudioSlider({required this.crossfade});
   final bool crossfade;
@@ -1318,6 +1714,29 @@ class _AudioSliderState extends State<_AudioSlider> {
     final value = preview ?? saved ?? 0;
     final max = widget.crossfade ? 12 : levels.length - 1;
     final label = widget.crossfade && value > 0 ? '$value с' : levels[value];
+    final slider = Slider(
+      value: value.toDouble(),
+      max: max.toDouble(),
+      divisions: max,
+      label: label,
+      semanticFormatterCallback: (v) =>
+          widget.crossfade ? '${v.round()} с' : levels[v.round()],
+      onChanged: saved == null || saving
+          ? null
+          : (v) => setState(() => preview = v.round()),
+      onChangeEnd: (v) => unawaited(_save(v)),
+    );
+    if (Platform.isAndroid) {
+      return _WideSlider(
+        title: widget.crossfade ? 'Crossfade' : 'Нормализация громкости',
+        icon: widget.crossfade
+            ? Icons.compare_arrows_rounded
+            : Icons.equalizer_rounded,
+        label: label,
+        slider: slider,
+      );
+    }
+
     return _SettingItem(
       title: widget.crossfade ? 'Crossfade' : 'Нормализация громкости',
       subtitle: widget.crossfade
@@ -1327,21 +1746,7 @@ class _AudioSliderState extends State<_AudioSlider> {
           ? Icons.compare_arrows_rounded
           : Icons.equalizer_rounded,
       onTap: () {},
-      trailing: SizedBox(
-        width: context.isNarrow ? 120 : 200,
-        child: Slider(
-          value: value.toDouble(),
-          max: max.toDouble(),
-          divisions: max,
-          label: label,
-          semanticFormatterCallback: (v) =>
-              widget.crossfade ? '${v.round()} с' : levels[v.round()],
-          onChanged: saved == null || saving
-              ? null
-              : (v) => setState(() => preview = v.round()),
-          onChangeEnd: (v) => unawaited(_save(v)),
-        ),
-      ),
+      trailing: SizedBox(width: context.isNarrow ? 120 : 200, child: slider),
     );
   }
 }
@@ -1353,10 +1758,12 @@ class _SettingItem extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? trailing;
 
+  final Widget? leading;
   const _SettingItem({
     required this.title,
     required this.subtitle,
     required this.icon,
+    this.leading,
     this.onTap,
     this.trailing,
   });
@@ -1367,7 +1774,6 @@ class _SettingItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primaryColor = Theme.of(context).colorScheme.primary;
     final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
     final onSurface = Theme.of(context).colorScheme.onSurface;
     final isNarrow = context.isNarrow;
@@ -1380,19 +1786,16 @@ class _SettingItem extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppRadius.sm),
       child: Padding(
         padding: EdgeInsets.symmetric(
-          horizontal: isNarrow ? 8 : 12,
+          horizontal: Platform.isAndroid
+              ? 0
+              : isNarrow
+              ? 8
+              : 12,
           vertical: isNarrow ? 8 : 10,
         ),
         child: Row(
           children: [
-            Container(
-              padding: EdgeInsets.all(isNarrow ? 8 : 10),
-              decoration: BoxDecoration(
-                color: primaryColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Icon(icon, color: primaryColor, size: isNarrow ? 20 : 22),
-            ),
+            leading ?? _SettingIcon(icon),
             SizedBox(width: isNarrow ? 12 : 16),
             Expanded(
               child: Column(
@@ -1433,6 +1836,64 @@ class _SettingItem extends StatelessWidget {
   }
 }
 
+class _ChoiceSetting<T> extends StatelessWidget {
+  const _ChoiceSetting({
+    required this.description,
+    required this.title,
+    required this.icon,
+    required this.selected,
+    required this.options,
+    required this.onSelected,
+  });
+  final String title;
+  final IconData icon;
+  final String description;
+  final T selected;
+  final List<(T, String)> options;
+  final ValueChanged<T>? onSelected;
+  @override
+  Widget build(BuildContext context) {
+    final label = options
+        .firstWhere(
+          (entry) => entry.$1 == selected,
+          orElse: () => options.first,
+        )
+        .$2;
+    return _SettingItem(
+      title: title,
+      icon: icon,
+      subtitle: Platform.isAndroid
+          ? label
+          : selected is ProgressAppearance
+          ? 'Оформление полосы воспроизведения'
+          : selected == 'auto'
+          ? 'Авто учитывает качество воспроизведения'
+          : 'Только выбранный формат, если он доступен',
+      onTap: !Platform.isAndroid || onSelected == null
+          ? null
+          : () async {
+              final choice = await showChoiceSheet(
+                context,
+                description: description,
+                title: title,
+                options: options,
+                selected: selected,
+              );
+              if (context.mounted && choice != null && choice != selected) {
+                onSelected!(choice);
+              }
+            },
+      trailing: Platform.isAndroid
+          ? null
+          : _SettingsChoiceMenu<T>(
+              selected: selected,
+              options: options,
+              onSelected: onSelected,
+            ),
+    );
+  }
+}
+
 class SettingsProgressAppearanceMenu extends StatelessWidget {
   const SettingsProgressAppearanceMenu({required this.selected, super.key});
 
@@ -1467,8 +1928,12 @@ class _SettingsChoiceMenu<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final current = options.firstWhere((style) => style.$1 == selected);
+    const menuWidth = 196.0;
     return MenuAnchor(
+      alignmentOffset: const Offset(-menuWidth, 0),
       style: MenuStyle(
+        alignment: Alignment.bottomRight,
+        fixedSize: const WidgetStatePropertyAll(Size.fromWidth(menuWidth)),
         backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         padding: const WidgetStatePropertyAll(EdgeInsets.all(8)),

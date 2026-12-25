@@ -452,7 +452,7 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
     // The neighbour covers keep a gap from the current one, so they do not
     // look glued together while one of them slides in.
     final neighborDistance = metrics.coverRect.width + kCoverSwipeGap;
-    final panelRadius = ui.lerpDouble(AppRadius.xxxl, 0, panelT)!;
+    final panelRadius = ui.lerpDouble(MiniPlateLayout.radius, 0, panelT)!;
     final coverRadius = ui.lerpDouble(
       closedCoverRect.width / 2,
       AppRadius.xl,
@@ -477,10 +477,13 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
       0.62,
     )!;
     final topColor = Color.alphaBlend(
-      accent.withValues(alpha: 0.24),
+      accent.withValues(alpha: 0.32),
       baseColor,
     );
-    final bottomColor = Color.lerp(baseColor, Colors.black, 0.5)!;
+    final bottomColor = Color.alphaBlend(
+      accent.withValues(alpha: .13),
+      baseColor,
+    );
 
     final miniAlpha = surface.alpha;
     final miniBlur = surface.blur;
@@ -516,12 +519,17 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                           decoration: BoxDecoration(
                             color: miniColor.withValues(alpha: miniAlpha),
                             borderRadius: BorderRadius.circular(panelRadius),
-                            border: Border.all(color: surface.borderColor),
                           ),
                         ),
                       ),
                     ),
                   ),
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: 1 - panelOpacity,
+                    child: const MiniProgressFill(),
+                  ),
+                ),
                 Positioned.fill(
                   child: Opacity(
                     opacity: panelOpacity,
@@ -567,7 +575,7 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                             right: 8,
                             top: 0,
                             bottom: 0,
-                            child: Center(child: MiniPlayPauseButton()),
+                            child: Center(child: MiniTransport()),
                           ),
                         ],
                       ),
@@ -586,7 +594,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                     0,
                   ),
                   coverRadius,
-                  panelT,
                   metrics.coverRect.width,
                   coverUrl: _swipe.direction < 0 && _swipe.canCommit
                       ? _swipe.incomingUrl
@@ -601,7 +608,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                     0,
                   ),
                   coverRadius,
-                  panelT,
                   metrics.coverRect.width,
                   coverUrl: _swipe.direction > 0 && _swipe.canCommit
                       ? _swipe.incomingUrl
@@ -613,7 +619,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                   panelRect,
                   coverRect,
                   coverRadius,
-                  panelT,
                   metrics.coverRect.width,
                   coverUrl: _swipe.holdUrl,
                   onTap: () {
@@ -621,17 +626,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
                     if (albumId != null) _openAlbum(albumId);
                   },
                 ),
-                if (miniContentOpacity > 0)
-                  Positioned(
-                    left: MiniPlateLayout.sideInset,
-                    width: MiniPlateLayout.progressWidth(plateContentWidth),
-                    bottom: miniBottom,
-                    height: 16,
-                    child: Opacity(
-                      opacity: miniContentOpacity,
-                      child: const MiniProgressSlider(),
-                    ),
-                  ),
               ],
             ),
           ),
@@ -645,7 +639,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
     Rect panelRect,
     Rect coverRect,
     double radius,
-    double progress,
     double side, {
     String? coverUrl,
     VoidCallback? onTap,
@@ -667,13 +660,6 @@ class _MobileFullPlayerState extends State<MobileFullPlayer>
             child: DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(radius),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.35 * progress),
-                    blurRadius: 12 + 24 * progress,
-                    offset: Offset(0, 8 * progress),
-                  ),
-                ],
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(radius),
@@ -782,7 +768,12 @@ class _FullPlayerMetrics {
         controlsHeight +
         actionsHeight +
         bottomGap;
-    final availableForCover = math.max<double>(0, safeHeight - fixedHeight);
+    const coverGap = 12.0;
+    const coverTopGap = 12.0;
+    final availableForCover = math.max<double>(
+      0,
+      safeHeight - fixedHeight - coverGap - coverTopGap,
+    );
     final coverSide = math.max<double>(
       1,
       math.min<double>(sectionWidth, availableForCover),
@@ -790,13 +781,11 @@ class _FullPlayerMetrics {
     // The cover sits right under the header and the title right under the
     // cover; the height that is left over goes between the title and the
     // progress bar, so the controls stay anchored to the bottom.
-    const coverGap = 12.0;
-    const coverTopGap = 12.0;
     final coverTop = padding.top + headerHeight + coverTopGap;
 
     return _FullPlayerMetrics(
       coverRect: Rect.fromLTWH(
-        horizontalPadding,
+        (size.width - coverSide) / 2,
         coverTop,
         coverSide,
         coverSide,
@@ -809,7 +798,7 @@ class _FullPlayerMetrics {
       actionsHeight: actionsHeight,
       bottomGap: bottomGap,
       sectionWidth: sectionWidth,
-      horizontalPadding: horizontalPadding,
+      horizontalPadding: (size.width - sectionWidth) / 2,
     );
   }
 }
@@ -919,86 +908,130 @@ class _FullPlayerContent extends StatelessWidget {
       type: MaterialType.transparency,
       child: Padding(
         padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Reveal(
-              animation: animation,
-              interval: const Interval(0.18, 0.55, curve: Curves.easeOutCubic),
-              offset: 10,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            // Keep the entire transport reachable in a short landscape window.
+            final height = math.max(
+              bounds.maxHeight,
+              metrics.headerHeight +
+                  metrics.coverSpace +
+                  metrics.infoHeight +
+                  metrics.progressHeight +
+                  metrics.controlsHeight +
+                  metrics.actionsHeight +
+                  metrics.bottomGap,
+            );
+            return FittedBox(
+              fit: BoxFit.scaleDown,
               child: SizedBox(
-                height: metrics.headerHeight,
-                child: _FullPlayerHeader(onClose: onClose),
-              ),
-            ),
-            SizedBox(height: metrics.coverSpace),
-            _CoverClearReveal(
-              animation: animation,
-              coverStart: coverStart,
-              coverEnd: coverEnd,
-              sectionTop:
-                  padding.top + metrics.headerHeight + metrics.coverSpace,
-              offset: 16,
-              child: SizedBox(
-                height: metrics.infoHeight,
-                child: _ContentColumn(
-                  width: metrics.sectionWidth,
-                  leftPadding: metrics.horizontalPadding,
-                  child: _FullPlayerTrackInfo(
-                    onOpenAlbum: onOpenAlbum,
-                    onOpenArtist: onOpenArtist,
-                  ),
+                width: bounds.maxWidth,
+                height: height,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Reveal(
+                      animation: animation,
+                      interval: const Interval(
+                        0.18,
+                        0.55,
+                        curve: Curves.easeOutCubic,
+                      ),
+                      offset: 10,
+                      child: SizedBox(
+                        height: metrics.headerHeight,
+                        child: _FullPlayerHeader(
+                          onClose: onClose,
+                          accent: accent,
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: metrics.coverSpace),
+                    _CoverClearReveal(
+                      animation: animation,
+                      coverStart: coverStart,
+                      coverEnd: coverEnd,
+                      sectionTop:
+                          padding.top +
+                          metrics.headerHeight +
+                          metrics.coverSpace,
+                      offset: 16,
+                      child: SizedBox(
+                        height: metrics.infoHeight,
+                        child: _ContentColumn(
+                          width: metrics.sectionWidth,
+                          leftPadding: metrics.horizontalPadding,
+                          child: _FullPlayerTrackInfo(
+                            onOpenAlbum: onOpenAlbum,
+                            onOpenArtist: onOpenArtist,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    _Reveal(
+                      animation: animation,
+                      interval: const Interval(
+                        0.36,
+                        0.78,
+                        curve: Curves.easeOutCubic,
+                      ),
+                      offset: 14,
+                      child: SizedBox(
+                        height: metrics.progressHeight,
+                        child: _ContentColumn(
+                          width: metrics.sectionWidth,
+                          leftPadding: metrics.horizontalPadding,
+                          child: _FullPlayerProgress(
+                            accent: accent,
+                            width: metrics.sectionWidth,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    _Reveal(
+                      animation: animation,
+                      interval: const Interval(
+                        0.44,
+                        0.88,
+                        curve: Curves.easeOutCubic,
+                      ),
+                      offset: 18,
+                      child: SizedBox(
+                        height: metrics.controlsHeight,
+                        child: _ContentColumn(
+                          width: metrics.sectionWidth,
+                          leftPadding: metrics.horizontalPadding,
+                          child: const _FullPlayerControls(),
+                        ),
+                      ),
+                    ),
+                    _Reveal(
+                      animation: animation,
+                      interval: const Interval(
+                        0.52,
+                        0.96,
+                        curve: Curves.easeOutCubic,
+                      ),
+                      offset: 16,
+                      child: SizedBox(
+                        height: metrics.actionsHeight,
+                        child: _ContentColumn(
+                          width: metrics.sectionWidth,
+                          leftPadding: metrics.horizontalPadding,
+                          child: _FullPlayerActions(
+                            accent: accent,
+                            onClose: onClose,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: metrics.bottomGap),
+                  ],
                 ),
               ),
-            ),
-            _Reveal(
-              animation: animation,
-              interval: const Interval(0.36, 0.78, curve: Curves.easeOutCubic),
-              offset: 14,
-              child: SizedBox(
-                height: metrics.progressHeight,
-                child: _ContentColumn(
-                  width: metrics.sectionWidth,
-                  leftPadding: metrics.horizontalPadding,
-                  child: _FullPlayerProgress(
-                    accent: accent,
-                    width: metrics.sectionWidth,
-                  ),
-                ),
-              ),
-            ),
-            _Reveal(
-              animation: animation,
-              interval: const Interval(0.44, 0.88, curve: Curves.easeOutCubic),
-              offset: 18,
-              child: SizedBox(
-                height: metrics.controlsHeight,
-                child: _ContentColumn(
-                  width: metrics.sectionWidth,
-                  leftPadding: metrics.horizontalPadding,
-                  child: _FullPlayerControls(accent: accent),
-                ),
-              ),
-            ),
-            _Reveal(
-              animation: animation,
-              interval: const Interval(0.52, 0.96, curve: Curves.easeOutCubic),
-              offset: 16,
-              child: SizedBox(
-                height: metrics.actionsHeight,
-                child: _ContentColumn(
-                  width: metrics.sectionWidth,
-                  leftPadding: metrics.horizontalPadding,
-                  child: _FullPlayerActions(accent: accent),
-                ),
-              ),
-            ),
-            // The height that is left over goes below the actions row, so the
-            // whole player stays one compact block instead of the controls
-            // being pinned to the bottom of the screen.
-            const Spacer(),
-            SizedBox(height: metrics.bottomGap),
-          ],
+            );
+          },
         ),
       ),
     );
@@ -1008,7 +1041,8 @@ class _FullPlayerContent extends StatelessWidget {
 class _FullPlayerHeader extends StatelessWidget {
   final VoidCallback onClose;
 
-  const _FullPlayerHeader({required this.onClose});
+  final Color accent;
+  const _FullPlayerHeader({required this.onClose, required this.accent});
 
   @override
   Widget build(BuildContext context) {
@@ -1030,16 +1064,17 @@ class _FullPlayerHeader extends StatelessWidget {
           Expanded(
             child: Text(
               'Сейчас играет',
-              textAlign: TextAlign.center,
+              textAlign: TextAlign.start,
               style: TextStyle(
                 color: onSurfaceVariant,
-                fontSize: 12,
+                fontSize: 16,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 1.4,
+                letterSpacing: -.3,
               ),
             ),
           ),
-          const SizedBox(width: 48),
+
+          _FullPlayerWaveButton(accent: accent),
         ],
       ),
     );
@@ -1059,7 +1094,7 @@ class _FullPlayerWaveButton extends StatelessWidget {
         return IconButton(
           iconSize: 24,
           icon: Icon(
-            Icons.tune_rounded,
+            Icons.waves_rounded,
             color: isWaveActive
                 ? accent
                 : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -1128,22 +1163,28 @@ class _FullPlayerTrackInfo extends StatelessWidget {
                     children: [
                       Flexible(
                         child: GestureDetector(
+                          onLongPress: () => copyTrackText(meta.title),
                           onTap: meta.albumId != null
                               ? () => onOpenAlbum(meta.albumId!)
                               : null,
                           child: _MarqueeTitle(
-                            text: meta.title,
+                            text:
+                                Platform.isAndroid &&
+                                    meta.version?.isNotEmpty == true
+                                ? '${meta.title} (${meta.version})'
+                                : meta.title,
                             style: trackTitleStyle(
                               context,
                               weight: FontWeight.w900,
-                            ),
+                            ).copyWith(fontSize: compact ? 20 : 24),
                           ),
                         ),
                       ),
-                      TrackVersionWidget(
-                        version: meta.version,
-                        fontSize: compact ? 13 : 15,
-                      ),
+                      if (!Platform.isAndroid)
+                        TrackVersionWidget(
+                          version: meta.version,
+                          fontSize: compact ? 13 : 15,
+                        ),
                     ],
                   ),
                 ),
@@ -1178,6 +1219,7 @@ class _FullPlayerTrackInfo extends StatelessWidget {
               fontSize: compact ? 14 : 15,
               color: cs.onSurface.withValues(alpha: 0.55),
               maxLines: 1,
+              onArtistLongPress: copyTrackText,
               onArtistTap: onOpenArtist,
             ),
           ],
@@ -1321,9 +1363,7 @@ class _FullPlayerProgress extends StatelessWidget {
 }
 
 class _FullPlayerControls extends StatelessWidget {
-  final Color accent;
-
-  const _FullPlayerControls({required this.accent});
+  const _FullPlayerControls();
 
   @override
   Widget build(BuildContext context) {
@@ -1331,85 +1371,78 @@ class _FullPlayerControls extends StatelessWidget {
       builder: (context) {
         final isPlaying = isPlayingSignal();
         final showBuffering = showBufferingIndicatorSignal.value;
-        final meta = trackMetadataSignal();
-        final trackId = meta.id;
-        final isLiked = isLikedSignal();
-        final isDisliked = isDislikedSignal();
         final cs = Theme.of(context).colorScheme;
-        final onSurface = cs.onSurface;
-        final onSurfaceVariant = cs.onSurfaceVariant;
+        final onSurface = cs.onPrimary;
+
+        final skipStyle = IconButton.styleFrom(
+          backgroundColor: cs.primary,
+          minimumSize: const Size(0, 68),
+          shape: const StadiumBorder(),
+          padding: EdgeInsets.zero,
+        );
 
         return Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            IconButton(
-              iconSize: 24,
-              icon: CrossedHeartIcon(
-                filled: isDisliked,
-                color: isDisliked ? Colors.blueGrey : onSurfaceVariant,
+            Expanded(
+              child: IconButton(
+                tooltip: 'Предыдущий трек',
+                style: skipStyle,
+                iconSize: 32,
+                icon: Icon(Icons.skip_previous_rounded, color: onSurface),
+                onPressed: PlaybackController.prev,
               ),
-              onPressed: trackId != null
-                  ? () => unawaited(
-                      PlaybackController.toggleDislike(trackId: trackId),
-                    )
-                  : null,
             ),
-            IconButton(
-              iconSize: 38,
-              icon: Icon(Icons.skip_previous_rounded, color: onSurface),
-              onPressed: PlaybackController.prev,
-            ),
-            IconButton(
-              iconSize: 76,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 76, minHeight: 76),
-              icon: showBuffering
-                  ? M3ECircularWavyProgressIndicator(
-                      strokeWidth: 3,
-                      color: accent,
-                    )
-                  : AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 250),
-                      switchInCurve: Curves.easeOutBack,
-                      switchOutCurve: Curves.easeIn,
-                      transitionBuilder: (child, animation) {
-                        return FadeTransition(
-                          opacity: animation,
-                          child: ScaleTransition(
-                            scale: animation,
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: Icon(
-                        isPlaying
-                            ? Icons.pause_circle_filled_rounded
-                            : Icons.play_circle_filled_rounded,
-                        key: ValueKey<bool>(isPlaying),
-                        color: onSurface,
-                      ),
-                    ),
-              onPressed: PlaybackController.togglePlay,
-            ),
-            IconButton(
-              iconSize: 38,
-              icon: Icon(Icons.skip_next_rounded, color: onSurface),
-              onPressed: PlaybackController.next,
-            ),
-            SizedBox(
-              width: 48,
-              height: 48,
-              child: Center(
-                child: AnimatedLikeButton(
-                  isLiked: isLiked,
-                  size: 24,
-                  likedColor: accent,
-                  onTap: trackId != null
-                      ? () => unawaited(
-                          PlaybackController.toggleLike(trackId: trackId),
-                        )
-                      : null,
+            const SizedBox(width: 5),
+            Expanded(
+              child: IconButton(
+                tooltip: isPlaying ? 'Пауза' : 'Воспроизвести',
+                style: IconButton.styleFrom(
+                  backgroundColor: cs.tertiary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(isPlaying ? 22 : 26),
+                  ),
                 ),
+                iconSize: 36,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minHeight: 68),
+                icon: showBuffering
+                    ? M3ECircularWavyProgressIndicator(
+                        strokeWidth: 3,
+                        color: cs.onTertiary,
+                      )
+                    : AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 250),
+                        switchInCurve: Curves.easeOutBack,
+                        switchOutCurve: Curves.easeIn,
+                        transitionBuilder: (child, animation) {
+                          return FadeTransition(
+                            opacity: animation,
+                            child: ScaleTransition(
+                              scale: animation,
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: Icon(
+                          isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          key: ValueKey<bool>(isPlaying),
+                          color: cs.onTertiary,
+                        ),
+                      ),
+                onPressed: PlaybackController.togglePlay,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Expanded(
+              child: IconButton(
+                tooltip: 'Следующий трек',
+                style: skipStyle,
+                iconSize: 32,
+                icon: Icon(Icons.skip_next_rounded, color: onSurface),
+                onPressed: PlaybackController.next,
               ),
             ),
           ],
@@ -1422,12 +1455,17 @@ class _FullPlayerControls extends StatelessWidget {
 class _FullPlayerActions extends StatelessWidget {
   final Color accent;
 
-  const _FullPlayerActions({required this.accent});
+  final VoidCallback onClose;
+  const _FullPlayerActions({required this.accent, required this.onClose});
 
   @override
   Widget build(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
+        final meta = trackMetadataSignal();
+        final trackId = meta.id;
+        final isLiked = isLikedSignal();
+        final isDisliked = isDislikedSignal();
         final isShuffled = isShuffledSignal();
         final repeatMode = repeatModeSignal();
         final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -1437,29 +1475,72 @@ class _FullPlayerActions extends StatelessWidget {
           repeatIcon = Icons.repeat_one_rounded;
         }
 
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            IconButton(
-              iconSize: 24,
-              icon: Icon(
-                Icons.shuffle_rounded,
-                color: isShuffled ? accent : onSurfaceVariant,
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: .58),
+            borderRadius: BorderRadius.circular(32),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                iconSize: 24,
+                icon: CrossedHeartIcon(
+                  filled: isDisliked,
+                  color: isDisliked ? Colors.blueGrey : onSurfaceVariant,
+                ),
+                onPressed: trackId != null
+                    ? () => unawaited(
+                        PlaybackController.toggleDislike(trackId: trackId),
+                      )
+                    : null,
               ),
-              onPressed: PlaybackController.toggleShuffle,
-            ),
-            _FullPlayerWaveButton(accent: accent),
-            IconButton(
-              iconSize: 24,
-              icon: Icon(
-                repeatIcon,
-                color: repeatMode != RepeatModeDto.none
-                    ? accent
-                    : onSurfaceVariant,
+              IconButton(
+                tooltip: 'Перемешать',
+                iconSize: 24,
+                icon: Icon(
+                  Icons.shuffle_rounded,
+                  color: isShuffled ? accent : onSurfaceVariant,
+                ),
+                onPressed: PlaybackController.toggleShuffle,
               ),
-              onPressed: PlaybackController.toggleRepeat,
-            ),
-          ],
+              IconButton(
+                tooltip: 'Текст песни',
+                icon: Icon(Icons.lyrics_rounded, color: onSurfaceVariant),
+                onPressed: () {
+                  onClose();
+                  openPlayerLyrics();
+                },
+              ),
+              IconButton(
+                iconSize: 24,
+                icon: Icon(
+                  repeatIcon,
+                  color: repeatMode != RepeatModeDto.none
+                      ? accent
+                      : onSurfaceVariant,
+                ),
+                tooltip: 'Повтор',
+                onPressed: PlaybackController.toggleRepeat,
+              ),
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: AnimatedLikeButton(
+                    isLiked: isLiked,
+                    size: 24,
+                    likedColor: accent,
+                    onTap: trackId != null
+                        ? () => unawaited(
+                            PlaybackController.toggleLike(trackId: trackId),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );

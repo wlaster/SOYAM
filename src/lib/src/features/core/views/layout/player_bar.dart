@@ -1,11 +1,9 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
-import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/layout/mobile_mini_player.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
@@ -29,28 +27,11 @@ class PlayerBar extends StatelessWidget {
       builder: (context) {
         final theme = Theme.of(context);
         final colorScheme = theme.colorScheme;
-        final navState = currentNavStateSignal.value;
-        final showLyrics = showLyricsSignal.value;
-        final isHome = navState.section == AppSection.home;
-
-        final useLyricsStyle = isHome && showLyrics;
-        final blurEnabled = blurEffectsEnabledSignal.value;
-        final alpha = blurEnabled ? (useLyricsStyle ? 0.61 : 0.67) : 0.88;
-        const blur = 12.0;
-
-        // Dynamic background color based on theme
-        final barColor =
-            Color.lerp(
-              colorScheme.surfaceContainerHighest,
-              Colors.black,
-              0.4,
-            ) ??
-            colorScheme.surface;
 
         return LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            if (width < 600) {
+            if (Platform.isAndroid || width < 600) {
               return const MobileMiniPlayer();
             }
 
@@ -71,45 +52,39 @@ class PlayerBar extends StatelessWidget {
               volumeWidth = 60;
             }
 
+            const barHeight = 100.0;
+            final border = Border.all(
+              color: colorScheme.onSurface.withValues(alpha: 0.08),
+            );
+            final coverInset = (barHeight - coverSize) / 2 - border.left.width;
+
             return AnimatedContainer(
               duration: const Duration(milliseconds: 600),
-              height: 100,
+              height: barHeight,
               margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(AppRadius.xl),
-                child: BackdropFilter(
-                  enabled: blurEnabled,
-                  filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 600),
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    decoration: BoxDecoration(
-                      color: barColor.withValues(alpha: alpha),
-                      borderRadius: BorderRadius.circular(AppRadius.xl),
-                      border: Border.all(
-                        color: colorScheme.onSurface.withValues(alpha: 0.08),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 600),
+                padding: EdgeInsets.symmetric(horizontal: coverInset),
+                decoration: BoxDecoration(
+                  color: desktopPlayerSurface(colorScheme),
+                  borderRadius: BorderRadius.circular(AppRadius.xl),
+                  border: border,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(flex: 3, child: _TrackInfo(coverSize: coverSize)),
+                    Expanded(
+                      flex: 4,
+                      child: _PlayerControls(accentColor: accentColor),
+                    ),
+                    Expanded(
+                      flex: 3,
+                      child: _VolumeAndQuality(
+                        accentColor: accentColor,
+                        volumeWidth: volumeWidth,
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: _TrackInfo(coverSize: coverSize),
-                        ),
-                        Expanded(
-                          flex: 4,
-                          child: _PlayerControls(accentColor: accentColor),
-                        ),
-                        Expanded(
-                          flex: 3,
-                          child: _VolumeAndQuality(
-                            accentColor: accentColor,
-                            volumeWidth: volumeWidth,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
               ),
             );

@@ -15,6 +15,8 @@ import 'package:yayma/src/features/core/views/layout/background.dart';
 import 'package:yayma/src/features/core/views/layout/mobile_full_player.dart';
 import 'package:yayma/src/features/core/views/layout/navigation_bar.dart';
 import 'package:yayma/src/features/core/views/layout/player_bar.dart';
+import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/home/views/home_view.dart';
 import 'package:yayma/src/features/library/views/library_view.dart';
@@ -33,6 +35,14 @@ class AppLayout extends StatefulWidget {
 }
 
 class _AppLayoutState extends State<AppLayout> {
+  bool _menuOpen = false;
+  final _menus = GlobalKey<NavigatorState>();
+  Widget _pages() => Stack(
+    children: [
+      for (final root in rootSections) _RootBucket(root: root),
+      if (Platform.isAndroid) _FloatingBackButton(),
+    ],
+  );
   final PageStorageBucket _bucket = PageStorageBucket();
 
   bool get _canPasteLink {
@@ -107,11 +117,39 @@ class _AppLayoutState extends State<AppLayout> {
         // padding) stays stable when the keyboard opens.
         final systemBottom = MediaQuery.viewPaddingOf(context).bottom;
 
+        final showNavigation =
+            !Platform.isAndroid ||
+            (!_menuOpen &&
+                !showLyricsSignal.value &&
+                !canGoBackSignal.value &&
+                const {
+                  AppSection.home,
+                  AppSection.search,
+                  AppSection.liked,
+                  AppSection.playlists,
+                }.contains(navState.section));
+        final navOffset = !isNarrow || !showNavigation
+            ? 0.0
+            : Platform.isAndroid
+            ? mobileNavigationHeight(compact: compactNavigationSignal.value) +
+                  12
+            : 80.0;
+        final inSettings =
+            Platform.isAndroid && navState.section == AppSection.account;
+        final inLyrics =
+            Platform.isAndroid &&
+            isHome &&
+            showLyricsSignal.value &&
+            !mobileFullPlayerOpenSignal.value;
         return PopScope(
-          canPop: !canGoBackSignal.value,
+          canPop: !canGoBackSignal.value && !inSettings && !inLyrics,
           onPopInvokedWithResult: (didPop, result) {
-            if (didPop) return;
-            if (canGoBackSignal.value) {
+            if (didPop || (_menus.currentState?.canPop() ?? false)) return;
+            if (inLyrics) {
+              showLyricsSignal.value = false;
+            } else if (inSettings) {
+              closeMobileSettings();
+            } else if (canGoBackSignal.value) {
               goBack();
             }
           },
@@ -123,13 +161,24 @@ class _AppLayoutState extends State<AppLayout> {
               child: Stack(
                 children: [
                   // 1. Background (shader + blur)
-                  const Positioned.fill(child: BlurredCoverBackground()),
+                  if (!Platform.isAndroid || vibeVisibleSignal.value)
+                    const Positioned.fill(child: BlurredCoverBackground())
+                  else
+                    Positioned.fill(
+                      child: ColoredBox(
+                        color: Theme.of(context).colorScheme.surface,
+                      ),
+                    ),
                   const Positioned.fill(child: WaveBackground()),
 
                   // Keep the cover equally dim with lyrics open or closed.
                   Positioned.fill(
                     child: ColoredBox(
-                      color: isHome
+                      color: Platform.isAndroid
+                          ? Theme.of(context).colorScheme.surface.withValues(
+                              alpha: showLyricsSignal.value ? .62 : .9,
+                            )
+                          : isHome
                           ? Colors.black54
                           : Colors.black.withValues(alpha: 0.6),
                     ),
@@ -150,13 +199,71 @@ class _AppLayoutState extends State<AppLayout> {
                               child: Stack(
                                 children: [
                                   Positioned.fill(
-                                    child: Stack(
-                                      children: rootSections
-                                          .map(
-                                            (root) => _RootBucket(root: root),
+                                    bottom:
+                                        Platform.isAndroid && !showNavigation
+                                        ? systemBottom
+                                        : 0,
+                                    child: Platform.isAndroid
+                                        ? PlayerInset(
+                                            height:
+                                                (showNavigation
+                                                    ? systemBottom +
+                                                          navOffset +
+                                                          4
+                                                    : 0) +
+                                                (trackMetadataSignal().id ==
+                                                        null
+                                                    ? 0
+                                                    : 80),
+                                            child: MediaQuery.removePadding(
+                                              context: context,
+                                              removeBottom: true,
+                                              child: NavigatorPopHandler<Object?>(
+                                                enabled:
+                                                    !mobileFullPlayerOpenSignal
+                                                        .value,
+                                                onPopWithResult: (result) {
+                                                  if (_menus.currentState
+                                                          ?.canPop() ??
+                                                      false) {
+                                                    _menus.currentState!.pop(
+                                                      result,
+                                                    );
+                                                  }
+                                                },
+                                                child:
+                                                    NotificationListener<
+                                                      NavigationNotification
+                                                    >(
+                                                      onNotification: (_) {
+                                                        final open =
+                                                            _menus.currentState
+                                                                ?.canPop() ??
+                                                            false;
+                                                        if (open != _menuOpen) {
+                                                          setState(
+                                                            () => _menuOpen =
+                                                                open,
+                                                          );
+                                                        }
+                                                        return false;
+                                                      },
+                                                      child: Navigator(
+                                                        key: _menus,
+                                                        onGenerateRoute: (_) =>
+                                                            PageRouteBuilder<
+                                                              void
+                                                            >(
+                                                              pageBuilder:
+                                                                  (_, _, _) =>
+                                                                      _pages(),
+                                                            ),
+                                                      ),
+                                                    ),
+                                              ),
+                                            ),
                                           )
-                                          .toList(),
-                                    ),
+                                        : _pages(),
                                   ),
                                   Positioned(
                                     left: 0,
@@ -164,13 +271,7 @@ class _AppLayoutState extends State<AppLayout> {
                                     // Floating player sits above the floating
                                     // navbar on narrow layouts, plus the
                                     // Android system navigation inset.
-                                    bottom:
-                                        ((isNarrow &&
-                                                !(Platform.isAndroid &&
-                                                    showLyricsSignal.value))
-                                            ? 80.0
-                                            : 0.0) +
-                                        systemBottom,
+                                    bottom: navOffset + systemBottom,
                                     child: _AnimatedPlayerBar(isHome: isHome),
                                   ),
                                 ],
@@ -179,41 +280,30 @@ class _AppLayoutState extends State<AppLayout> {
                           ),
 
                           // 4. Navigation
-                          SignalBuilder(
-                            builder: (context) {
-                              final showLyrics = showLyricsSignal.value;
-                              final isAndroid = Platform.isAndroid;
-                              if (isAndroid && showLyrics) {
-                                return const SizedBox.shrink();
-                              }
-                              return Align(
-                                alignment:
-                                    MediaQuery.sizeOf(context).width < 600
-                                    ? Alignment.bottomCenter
-                                    : Alignment.centerLeft,
-                                child: ValueListenableBuilder<double>(
-                                  valueListenable: mobileFullPlayerProgress,
-                                  builder: (context, progress, child) {
-                                    final hiddenAt = progress.clamp(0.0, 1.0);
-                                    return IgnorePointer(
-                                      ignoring: hiddenAt > 0,
-                                      child: Opacity(
-                                        opacity: 1 - hiddenAt,
-                                        child: Transform.translate(
-                                          offset: Offset(0, 120 * hiddenAt),
-                                          child: child,
-                                        ),
+                          if (showNavigation)
+                            Align(
+                              alignment: isNarrow
+                                  ? Alignment.bottomCenter
+                                  : Alignment.centerLeft,
+                              child: ValueListenableBuilder<double>(
+                                valueListenable: mobileFullPlayerProgress,
+                                builder: (context, progress, child) {
+                                  final hiddenAt = progress.clamp(0.0, 1.0);
+                                  return IgnorePointer(
+                                    ignoring: hiddenAt > 0,
+                                    child: Opacity(
+                                      opacity: 1 - hiddenAt,
+                                      child: Transform.translate(
+                                        offset: Offset(0, 120 * hiddenAt),
+                                        child: child,
                                       ),
-                                    );
-                                  },
-                                  child: const FloatingNavBar(),
-                                ),
-                              );
-                            },
-                          ),
-
-                          // 5. Back button
-                          _FloatingBackButton(),
+                                    ),
+                                  );
+                                },
+                                child: const FloatingNavBar(),
+                              ),
+                            ),
+                          if (!Platform.isAndroid) _FloatingBackButton(),
 
                           // 5b. Refresh button (desktop: pull-to-refresh
                           // is not reachable with a mouse, hence a dedicated
@@ -435,7 +525,9 @@ class _AnimatedPlayerBar extends StatelessWidget {
     return SignalBuilder(
       builder: (context) {
         final showLyrics = showLyricsSignal.value;
-        final shouldShowBar = !isHome || showLyrics;
+        final shouldShowBar = Platform.isAndroid
+            ? trackMetadataSignal().id != null
+            : !isHome || showLyrics;
 
         return AnimatedSwitcher(
           duration: const Duration(milliseconds: 600),
@@ -484,32 +576,30 @@ class _WindowContent extends StatelessWidget {
         final screenWidth = MediaQuery.sizeOf(context).width;
         final isNarrow = Platform.isAndroid || screenWidth < 600;
 
-        // Bottom padding calculation to avoid overlap with PlayerBar and NavBar
-        // We only apply it to the browser (yandexId) and settings (account) to prevent them from being covered,
-        // while other views scroll under the player for the blur effect.
         final hasPlayerBar = !isHome || showLyrics;
 
         double bottomPadding = 0;
-        if (state.section == AppSection.yandexId ||
-            state.section == AppSection.account) {
-          if (isNarrow) {
-            bottomPadding = hasPlayerBar ? 180 : 96;
-          } else {
-            bottomPadding = hasPlayerBar ? 116 : 0;
-          }
-          // Keep webview/settings content above the Android system buttons.
-          bottomPadding += MediaQuery.viewPaddingOf(context).bottom;
-        } else if (isHome && screenWidth < 600) {
-          // Home is centered non-scrollable content: its bottom row
-          // (wave settings, repeat, quality) must stay above the floating
-          // navbar. Navbar top sits at 64 (height) + 12 (gap) +
-          // systemBottom above the screen bottom, plus a small gap.
-          final navbarVisible = !(Platform.isAndroid && showLyrics);
-          if (navbarVisible) {
-            bottomPadding = 88 + MediaQuery.viewPaddingOf(context).bottom;
+        if (!Platform.isAndroid) {
+          if (state.section == AppSection.yandexId ||
+              state.section == AppSection.account) {
+            if (isNarrow) {
+              bottomPadding = hasPlayerBar ? 180 : 96;
+            } else {
+              bottomPadding = hasPlayerBar ? 116 : 0;
+            }
+            // Keep webview/settings content above the Android system buttons.
+            bottomPadding += MediaQuery.viewPaddingOf(context).bottom;
+          } else if (isHome && screenWidth < 600) {
+            // Home is centered non-scrollable content: its bottom row
+            // (wave settings, repeat, quality) must stay above the floating
+            // navbar. Navbar top sits at 64 (height) + 12 (gap) +
+            // systemBottom above the screen bottom, plus a small gap.
+            final navbarVisible = !(Platform.isAndroid && showLyrics);
+            if (navbarVisible) {
+              bottomPadding = 88 + MediaQuery.viewPaddingOf(context).bottom;
+            }
           }
         }
-
         final key = state.section == AppSection.account
             ? ValueKey('account_$index')
             : PageStorageKey('scroll_${state.section}_${state.id}_$index');
@@ -532,6 +622,16 @@ class _WindowContent extends StatelessWidget {
         };
         return Padding(
           padding: EdgeInsets.only(
+            top:
+                Platform.isAndroid &&
+                    index > 0 &&
+                    !{
+                      AppSection.album,
+                      AppSection.artist,
+                      AppSection.playlist,
+                    }.contains(state.section)
+                ? 64
+                : 0,
             left: (isHome || isNarrow) ? 0 : 96,
             right: !isNarrow && symmetricMargins ? 96 : 0,
             bottom: bottomPadding,
@@ -573,7 +673,10 @@ class _WindowContent extends StatelessWidget {
       case AppSection.account:
         return const SettingsView();
       case AppSection.yandexId:
-        return const YandexIdView();
+        return Padding(
+          padding: EdgeInsets.only(bottom: context.playerInset),
+          child: const YandexIdView(),
+        );
     }
   }
 }
@@ -584,30 +687,38 @@ class _FloatingBackButton extends StatelessWidget {
     return SignalBuilder(
       builder: (context) {
         if (!canGoBackSignal.value) return const SizedBox.shrink();
+        if (Platform.isAndroid) {
+          return const Positioned(
+            top: 8,
+            left: 16,
+            child: MobileBackButton(onPressed: goBack),
+          );
+        }
 
         final windowSize = MediaQuery.sizeOf(context);
         final compact = windowSize.width <= 900 || windowSize.height <= 700;
         return Positioned(
-          top: compact ? 76 : 136,
-          left: compact ? 84 : 20,
+          top: Platform.isAndroid
+              ? 0
+              : compact
+              ? 76
+              : 136,
+          left: Platform.isAndroid
+              ? 12
+              : compact
+              ? 84
+              : 20,
           child: IconButton(
             onPressed: goBack,
             style: IconButton.styleFrom(
-              fixedSize: const Size(56, 56),
-              backgroundColor:
-                  Color.lerp(
-                    Theme.of(context).colorScheme.surfaceContainerHighest,
-                    Colors.black,
-                    0.4,
-                  )!.withValues(
-                    alpha: blurEffectsEnabledSignal.value
-                        ? ((currentNavStateSignal.value.section ==
-                                      AppSection.home &&
-                                  showLyricsSignal.value)
-                              ? 0.61
-                              : 0.67)
-                        : 0.88,
-                  ),
+              fixedSize: Platform.isAndroid
+                  ? const Size.square(48)
+                  : const Size(56, 56),
+              backgroundColor: Color.lerp(
+                Theme.of(context).colorScheme.surfaceContainerHighest,
+                Colors.black,
+                0.4,
+              )!.withValues(alpha: 0.88),
               hoverColor: Theme.of(
                 context,
               ).colorScheme.onSurface.withValues(alpha: 0.1),
@@ -681,20 +792,11 @@ class _FloatingRefreshButtonState extends State<_FloatingRefreshButton> {
             tooltip: 'Обновить',
             style: IconButton.styleFrom(
               fixedSize: const Size(56, 56),
-              backgroundColor:
-                  Color.lerp(
-                    Theme.of(context).colorScheme.surfaceContainerHighest,
-                    Colors.black,
-                    0.4,
-                  )!.withValues(
-                    alpha: blurEffectsEnabledSignal.value
-                        ? ((currentNavStateSignal.value.section ==
-                                      AppSection.home &&
-                                  showLyricsSignal.value)
-                              ? 0.61
-                              : 0.67)
-                        : 0.88,
-                  ),
+              backgroundColor: Color.lerp(
+                Theme.of(context).colorScheme.surfaceContainerHighest,
+                Colors.black,
+                0.4,
+              )!.withValues(alpha: 0.88),
               hoverColor: Theme.of(
                 context,
               ).colorScheme.onSurface.withValues(alpha: 0.1),

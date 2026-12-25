@@ -154,3 +154,11 @@ void setSection(AppSection section) => navigateTo(section);
 final FlutterSignal<int> refreshRequestSignal = signal<int>(0);
 
 void requestGlobalRefresh() => refreshRequestSignal.value++;
+
+AppSection _settingsOrigin = AppSection.home;
+void openMobileSettings() {
+  _settingsOrigin = currentRootSignal.peek();
+  setSection(AppSection.account);
+}
+
+void closeMobileSettings() => setSection(_settingsOrigin);

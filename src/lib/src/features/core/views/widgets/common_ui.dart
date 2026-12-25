@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
@@ -98,6 +101,16 @@ class CommonErrorWidget extends StatelessWidget {
 /// Page-level title shown at the top of a root tab (Library, Search,
 /// Settings …). Single source of truth so every tab header renders at the
 /// same size.
+class MobileSettingsButton extends StatelessWidget {
+  const MobileSettingsButton({super.key});
+  @override
+  Widget build(BuildContext context) => const IconButton.filledTonal(
+    tooltip: 'Настройки',
+    onPressed: openMobileSettings,
+    icon: Icon(Icons.settings_outlined),
+  );
+}
+
 class CommonPageTitle extends StatelessWidget {
   final String title;
 
@@ -112,8 +125,10 @@ class CommonPageTitle extends StatelessWidget {
       style: Theme.of(context).textTheme.displayMedium?.copyWith(
         fontSize: isNarrow ? 24 : 48,
         fontWeight: FontWeight.w900,
-        color: Theme.of(context).colorScheme.onSurface,
-        letterSpacing: -1.5,
+        color: Platform.isAndroid
+            ? Theme.of(context).colorScheme.primary
+            : Theme.of(context).colorScheme.onSurface,
+        letterSpacing: Platform.isAndroid ? -.5 : -1.5,
         height: 1.05,
       ),
     );
@@ -223,10 +238,10 @@ class CommonDetailHeader extends StatelessWidget {
       children: [
         if (type != null && type!.isNotEmpty) ...[
           Text(
-            type!.toUpperCase(),
+            Platform.isAndroid ? type! : type!.toUpperCase(),
             style: Theme.of(context).textTheme.labelLarge?.copyWith(
               color: onSurface.withValues(alpha: 0.55),
-              letterSpacing: 2,
+              letterSpacing: Platform.isAndroid ? 0 : 2,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -709,6 +724,8 @@ class _AudioDeviceButtonState extends State<AudioDeviceButton> {
         ];
 
         return AppContextMenu<String>(
+          sheetTitle: 'Устройство вывода',
+          sheetDescription: 'Выберите устройство для воспроизведения звука.',
           borderRadius: BorderRadius.circular(14),
           hoverColor: Theme.of(
             context,
@@ -799,9 +816,15 @@ class CommonDetailSliverLayout extends StatelessWidget {
             ? const AlwaysScrollableScrollPhysics()
             : null,
         slivers: [
+          if (Platform.isAndroid)
+            const SliverToBoxAdapter(child: SizedBox(height: 64)),
           SliverToBoxAdapter(child: header),
           ...slivers,
-          const SliverToBoxAdapter(child: SizedBox(height: 140)),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: Platform.isAndroid ? context.playerInset + 8 : 140,
+            ),
+          ),
         ],
       ),
     );
@@ -842,11 +865,13 @@ class CommonProgressSlider extends StatefulWidget {
   final Color? accentColor;
   final double maxWidth;
   final bool compact;
+  final bool alignTimeToTrack;
   const CommonProgressSlider({
     this.accentColor,
     super.key,
     this.maxWidth = double.infinity,
     this.compact = false,
+    this.alignTimeToTrack = false,
   });
 
   @override
@@ -973,6 +998,12 @@ class _CommonProgressSliderState extends State<CommonProgressSlider> {
           ).colorScheme.onSurfaceVariant;
 
           final appearance = visibleSignal(context, progressAppearanceSignal);
+          final trackInset = appearance == ProgressAppearance.standard
+              ? M3ESliderDefaults.thumbRadius
+              : ProgressAppearanceSlider.trackInset;
+          final timeInset = appearance == ProgressAppearance.android
+              ? trackInset - ProgressAppearanceSlider.waveStrokeWidth / 2
+              : trackInset;
           Widget slider(Widget standard) =>
               appearance == ProgressAppearance.standard
               ? standard
@@ -988,6 +1019,22 @@ class _CommonProgressSliderState extends State<CommonProgressSlider> {
                   onChanged: _onDragUpdate,
                   onEnd: _onDragEnd,
                 );
+          Widget fullWidthTrack(Widget child) {
+            if (!Platform.isAndroid) return child;
+            // Each slider reserves space for the thumb beyond the track ends.
+            return LayoutBuilder(
+              builder: (context, bounds) {
+                final width = bounds.maxWidth + 2 * (trackInset - 2);
+                return OverflowBox(
+                  fit: OverflowBoxFit.deferToChild,
+                  minWidth: width,
+                  maxWidth: width,
+                  child: child,
+                );
+              },
+            );
+          }
+
           return widget.compact
               ? Row(
                   children: [
@@ -1046,46 +1093,63 @@ class _CommonProgressSliderState extends State<CommonProgressSlider> {
                 )
               : Column(
                   children: [
-                    slider(
-                      M3ESlider(
-                        value: displayPosition.clamp(0.0, maxDur),
-                        max: maxDur,
-                        decoration: expressSliderDecoration(
-                          activeColor: accentColor,
-                          trackHeight: trackHeight,
-                          thumbWidth: thumbRadius * 1.4,
-                          thumbHeight: thumbRadius * 4,
-                          inactiveColor: Theme.of(
-                            context,
-                          ).colorScheme.onSurface.withValues(alpha: 0.15),
+                    fullWidthTrack(
+                      slider(
+                        M3ESlider(
+                          value: displayPosition.clamp(0.0, maxDur),
+                          max: maxDur,
+                          decoration: expressSliderDecoration(
+                            activeColor: accentColor,
+                            trackHeight: trackHeight,
+                            thumbWidth: thumbRadius * 1.4,
+                            thumbHeight: thumbRadius * 4,
+                            inactiveColor: Theme.of(
+                              context,
+                            ).colorScheme.onSurface.withValues(alpha: 0.15),
+                          ),
+                          onChangeStart: _onDragStart,
+                          onChanged: _onDragUpdate,
+                          onChangeEnd: _onDragEnd,
                         ),
-                        onChangeStart: _onDragStart,
-                        onChanged: _onDragUpdate,
-                        onChangeEnd: _onDragEnd,
                       ),
                     ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          formatDuration(displayPosition.toInt()),
-                          style: TextStyle(
-                            color: onSurfaceVariant,
-                            fontSize: fontSize,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: widget.alignTimeToTrack ? timeInset : 0,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: widget.alignTimeToTrack
+                            ? CrossAxisAlignment.baseline
+                            : CrossAxisAlignment.center,
+                        textBaseline: widget.alignTimeToTrack
+                            ? TextBaseline.alphabetic
+                            : null,
+                        children: [
+                          Text(
+                            formatDuration(displayPosition.toInt()),
+                            style: TextStyle(
+                              color: onSurfaceVariant,
+                              fontSize: fontSize,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
-                        ),
-                        Text(
-                          formatDuration(dur.toInt()),
-                          style: TextStyle(
-                            color: onSurfaceVariant,
-                            fontSize: fontSize,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                          Text(
+                            formatDuration(dur.toInt()),
+                            style: TextStyle(
+                              color: onSurfaceVariant,
+                              fontSize: fontSize,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ],
                 );
@@ -1504,5 +1568,21 @@ class _HeartGlyph extends StatelessWidget {
     filled ? Icons.favorite : Icons.favorite_border,
     size: size,
     color: color,
+  );
+}
+
+class MobileBackButton extends StatelessWidget {
+  const MobileBackButton({required this.onPressed, super.key});
+  final VoidCallback onPressed;
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 48,
+    child: Center(
+      child: IconButton.filledTonal(
+        tooltip: 'Назад',
+        onPressed: onPressed,
+        icon: const Icon(Icons.arrow_back_rounded),
+      ),
+    ),
   );
 }

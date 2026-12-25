@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
-import 'package:m3e_core/m3e_core.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
@@ -12,7 +12,6 @@ import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/layout/mobile_full_player.dart';
 import 'package:yayma/src/features/core/views/layout/mobile_plate.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 
 class MobileMiniPlayer extends StatefulWidget {
@@ -253,9 +252,6 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
         const bottomPadding = 8.0;
         // Height of the plate.
         const barHeight = 72.0;
-        // Horizontal inset of the progress bar so it clears the rounded
-        // bottom corners of the plate instead of hugging them.
-        const progressInset = MiniPlateLayout.sideInset;
 
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _syncPlateRect();
@@ -296,33 +292,29 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
                       left: slideTranslation,
                       width: slideWidth,
                       height: barHeight,
-                      child: Container(
+                      child: ClipRRect(
                         key: _plateKey,
-                        decoration: BoxDecoration(
-                          color: surface.color.withValues(alpha: surface.alpha),
-                          borderRadius: BorderRadius.circular(AppRadius.xxxl),
+                        borderRadius: BorderRadius.circular(
+                          MiniPlateLayout.radius,
                         ),
-                        // The border is a foreground decoration on purpose: a
-                        // border inside `decoration` adds 1px of padding
-                        // around the content, and the full player collapses
-                        // into this plate, so both have to line up exactly.
-                        foregroundDecoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                          border: Border.all(color: surface.borderColor),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(AppRadius.xxxl),
-                          child: BackdropFilter(
-                            enabled:
-                                blurEffectsEnabledSignal.value &&
-                                surface.blur > 0,
-                            filter: ui.ImageFilter.blur(
-                              sigmaX: surface.blur,
-                              sigmaY: surface.blur,
+                        child: BackdropFilter(
+                          enabled:
+                              blurEffectsEnabledSignal.value &&
+                              surface.blur > 0,
+                          filter: ui.ImageFilter.blur(
+                            sigmaX: surface.blur,
+                            sigmaY: surface.blur,
+                          ),
+                          child: ColoredBox(
+                            color: surface.color.withValues(
+                              alpha: surface.alpha,
                             ),
                             child: Stack(
                               alignment: Alignment.centerLeft,
                               children: [
+                                const Positioned.fill(
+                                  child: MiniProgressFill(),
+                                ),
                                 Positioned.fill(
                                   child: AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 350),
@@ -341,20 +333,7 @@ class _MobileMiniPlayerState extends State<MobileMiniPlayer> {
                                     duration: _animationDuration,
                                     curve: Curves.easeOutCubic,
                                     opacity: buttonOpacity,
-                                    child: const MiniPlayPauseButton(),
-                                  ),
-                                ),
-                                Positioned(
-                                  bottom: 0,
-                                  left: progressInset,
-                                  right: progressInset,
-                                  child: AnimatedOpacity(
-                                    duration: _animationDuration,
-                                    curve: Curves.easeOutCubic,
-                                    opacity: buttonOpacity,
-                                    child: _MiniProgressBar(
-                                      width: defaultWidth - progressInset * 2,
-                                    ),
+                                    child: const MiniTransport(),
                                   ),
                                 ),
                               ],
@@ -443,162 +422,6 @@ class _MobileCover extends StatelessWidget {
           duration: playerOpen ? Duration.zero : AppCoverMotion.duration,
           curve: AppCoverMotion.curve,
           child: cover,
-        );
-      },
-    );
-  }
-}
-
-class _MiniProgressBar extends StatefulWidget {
-  final double width;
-  const _MiniProgressBar({required this.width});
-
-  @override
-  State<_MiniProgressBar> createState() => _MiniProgressBarState();
-}
-
-class _MiniProgressBarState extends State<_MiniProgressBar> {
-  double? _dragValueMs;
-  bool _isDragging = false;
-  Timer? _commitTimer;
-  Timer? _dragEndTimer;
-
-  @override
-  void dispose() {
-    _commitTimer?.cancel();
-    _dragEndTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SignalBuilder(
-      builder: (context) {
-        final progress = trackProgressSignal();
-        final duration = progress.durationMs;
-        final position = progress.positionMs;
-
-        final currentPosition = _dragValueMs ?? position;
-        final max = duration > 0 ? duration : 1.0;
-        final ratio = (currentPosition / max).clamp(0.0, 1.0);
-
-        final theme = Theme.of(context);
-        final colorScheme = theme.colorScheme;
-
-        final navState = currentNavStateSignal.value;
-        final showLyrics = showLyricsSignal.value;
-        final isHome = navState.section == AppSection.home;
-
-        final surface = MiniPlateSurface(
-          lyricsStyle: isHome && showLyrics,
-          colorScheme: colorScheme,
-        );
-        // The drag tooltip is a floating chip, not the plate itself, so it
-        // gets a stronger blur than the plate backdrop.
-        final blur = surface.lyricsStyle ? 0.0 : 3.0;
-
-        return SizedBox(
-          height: 16,
-          width: widget.width,
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.bottomCenter,
-            children: [
-              Positioned.fill(
-                child: M3ESlider(
-                  value: currentPosition.clamp(0.0, max),
-                  max: max,
-                  decoration: miniProgressSliderDecoration(colorScheme),
-                  onChangeStart: (val) {
-                    // Abort a pending deferred commit: a new drag took over
-                    // the gesture, so the press jump must not seek (see
-                    // onChangeEnd below).
-                    _commitTimer?.cancel();
-                    _dragEndTimer?.cancel();
-                    _isDragging = true;
-                    setState(() => _dragValueMs = val);
-                  },
-                  onChanged: (val) {
-                    setState(() => _dragValueMs = val);
-                  },
-                  onChangeEnd: (val) {
-                    _isDragging = false;
-                    // Keep the freshest held value: M3ESlider passes
-                    // widget.value here, which can be one frame stale — a
-                    // fast press+release completes within a single frame, so
-                    // widget.value is still the pre-tap position. onChanged
-                    // already held the fresh tapped value in _dragValueMs.
-                    final commitValue = _dragValueMs ?? val;
-                    // M3ESlider also emits onChangeEnd mid-gesture when a
-                    // press loses the arena to a drag (its onTapCancel path
-                    // rejects before the drag accepts), committing a seek
-                    // while the finger is still down. Defer the actual seek
-                    // one event-loop turn: if the drag took over,
-                    // onChangeStart cancels this timer in the same dispatch.
-                    _commitTimer?.cancel();
-                    _commitTimer = Timer(Duration.zero, () {
-                      if (!mounted || _isDragging) return; // preview only
-                      unawaited(
-                        PlaybackController.seekTo(
-                          Duration(milliseconds: commitValue.toInt()),
-                        ),
-                      );
-                      // Free the held value (and the tooltip) shortly after
-                      // the seek echo.
-                      _dragEndTimer?.cancel();
-                      _dragEndTimer = Timer(
-                        const Duration(milliseconds: 500),
-                        () {
-                          if (mounted) setState(() => _dragValueMs = null);
-                        },
-                      );
-                    });
-                  },
-                ),
-              ),
-              if (_dragValueMs != null)
-                Positioned(
-                  bottom: 24,
-                  left: (ratio * widget.width - 25).clamp(
-                    8.0,
-                    widget.width - 58.0,
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(AppRadius.xs),
-                    child: BackdropFilter(
-                      enabled: blurEffectsEnabledSignal.value && blur > 0,
-                      filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: surface.color.withValues(alpha: surface.alpha),
-                          borderRadius: BorderRadius.circular(AppRadius.xs),
-                          border: Border.all(color: surface.borderColor),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.15),
-                              blurRadius: 4,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          formatDuration(_dragValueMs!.toInt()),
-                          style: TextStyle(
-                            color: colorScheme.onSurface,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
         );
       },
     );

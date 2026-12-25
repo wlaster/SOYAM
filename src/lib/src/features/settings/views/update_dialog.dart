@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/settings/services/update_service.dart';
 import 'package:yayma/src/features/settings/services/windows_update_service.dart';
@@ -542,7 +543,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
       return SafeArea(
         child: Padding(
           padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
+            bottom:
+                MediaQuery.viewInsetsOf(context).bottom + context.playerInset,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,

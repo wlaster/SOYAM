@@ -12,6 +12,7 @@ import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_actions_button.dart';
 import 'package:yayma/src/features/core/views/widgets/track_context_actions.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
+import 'package:yayma/src/features/core/views/widgets/track_list.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
@@ -88,18 +89,19 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
   }
 
   Widget _adjustLeading(Widget leading, bool isNarrow) {
-    if (isNarrow && leading is AppCover && leading.size == 64) {
+    if (leading is AppCover &&
+        (Platform.isAndroid || (isNarrow && leading.size == 64))) {
       return AppCover(
         key: leading.key,
         coverUrl: leading.coverUrl ?? leading.url,
         url: leading.url,
         localUri: leading.localUri,
-        size: 48,
+        size: Platform.isAndroid ? MobileTrackLayout.coverSize : 48,
         circle: leading.circle,
         heroTag: leading.heroTag,
         onTap: leading.onTap,
         borderRadius: leading.borderRadius,
-        radius: leading.radius,
+        radius: Platform.isAndroid ? 8 : leading.radius,
         shape: leading.shape,
         canExpand: leading.canExpand,
         hoverEnabled: leading.hoverEnabled,
@@ -135,12 +137,13 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
       builder: (context) {
         final isNarrow = context.isNarrow;
 
-        final effectivePadding =
-            widget.contentPadding ??
-            EdgeInsets.symmetric(
-              horizontal: isNarrow ? 8 : 12,
-              vertical: isNarrow ? 4 : 8,
-            );
+        final effectivePadding = Platform.isAndroid
+            ? MobileTrackLayout.contentPadding
+            : widget.contentPadding ??
+                  EdgeInsets.symmetric(
+                    horizontal: isNarrow ? 8 : 12,
+                    vertical: isNarrow ? 4 : 8,
+                  );
 
         return Material(
           color: Colors.transparent,
@@ -178,25 +181,42 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 150),
                             padding: effectivePadding,
-                            constraints: BoxConstraints(
-                              minHeight: isNarrow ? 64 : 72,
-                            ),
+                            constraints: Platform.isAndroid
+                                ? const BoxConstraints.tightFor(
+                                    height: MobileTrackLayout.rowHeight,
+                                  )
+                                : BoxConstraints(minHeight: isNarrow ? 64 : 72),
                             decoration: BoxDecoration(
                               color: widget.linkHighlighted
-                                  ? Theme.of(context).colorScheme.primary
-                                        .withValues(alpha: 0.20)
+                                  ? Color.alphaBlend(
+                                      Theme.of(context).colorScheme.primary
+                                          .withValues(alpha: .26),
+                                      Theme.of(
+                                        context,
+                                      ).colorScheme.surfaceContainerHigh,
+                                    )
                                   : isMenuOpen
                                   ? Theme.of(context).colorScheme.onSurface
                                         .withValues(alpha: 0.08)
+                                  : Platform.isAndroid
+                                  ? Theme.of(
+                                      context,
+                                    ).colorScheme.surfaceContainerHigh
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                              borderRadius: BorderRadius.circular(
+                                Platform.isAndroid ? 22 : AppRadius.sm,
+                              ),
                             ),
                             child: Row(
                               children: [
                                 if (widget.leading != null) ...[
                                   Padding(
                                     padding: EdgeInsets.only(
-                                      left: widget.leading is AppCover ? 20 : 0,
+                                      left:
+                                          !Platform.isAndroid &&
+                                              widget.leading is AppCover
+                                          ? 20
+                                          : 0,
                                     ),
                                     child: _LeadingPlayingBadge(
                                       trackId: widget.trackId,
@@ -207,7 +227,13 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                       ),
                                     ),
                                   ),
-                                  SizedBox(width: isNarrow ? 12 : 16),
+                                  SizedBox(
+                                    width: Platform.isAndroid
+                                        ? MobileTrackLayout.textGap
+                                        : isNarrow
+                                        ? 12
+                                        : 16,
+                                  ),
                                 ],
                                 Expanded(
                                   child: Column(
@@ -234,6 +260,39 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                                   valueListenable:
                                                       _isTitleHovered,
                                                   builder: (context, hovered, _) {
+                                                    if (Platform.isAndroid) {
+                                                      final title =
+                                                          widget
+                                                                  .version
+                                                                  ?.isNotEmpty ==
+                                                              true
+                                                          ? '${widget.title} (${widget.version})'
+                                                          : widget.title;
+                                                      return Text.rich(
+                                                        TextSpan(
+                                                          text: title,
+                                                          children: [
+                                                            if (widget
+                                                                .isExplicit)
+                                                              const WidgetSpan(
+                                                                alignment:
+                                                                    PlaceholderAlignment
+                                                                        .middle,
+                                                                child:
+                                                                    ExplicitTrackBadge(),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                        style: trackTitleStyle(
+                                                          context,
+                                                          weight:
+                                                              FontWeight.bold,
+                                                        ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      );
+                                                    }
                                                     return Text(
                                                       widget.title,
                                                       style: trackTitleStyle(
@@ -299,17 +358,20 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                               );
                                             },
                                           ),
-                                          if (widget.isExplicit)
+                                          if (!Platform.isAndroid &&
+                                              widget.isExplicit)
                                             const ExplicitTrackBadge(),
-                                          TrackVersionWidget(
-                                            version: widget.version,
-                                            fontSize: isNarrow ? 12 : 14,
-                                          ),
+                                          if (!Platform.isAndroid)
+                                            TrackVersionWidget(
+                                              version: widget.version,
+                                              fontSize: isNarrow ? 12 : 14,
+                                            ),
                                         ],
                                       ),
                                       const SizedBox(height: 2),
                                       ArtistNamesWidget(
                                         artists: widget.artists,
+                                        maxLines: Platform.isAndroid ? 1 : null,
                                         fontSize:
                                             widget.artistFontSize ??
                                             (isNarrow ? 13 : 15),
@@ -317,7 +379,13 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                     ],
                                   ),
                                 ),
-                                SizedBox(width: isNarrow ? 12 : 16),
+                                SizedBox(
+                                  width: Platform.isAndroid
+                                      ? MobileTrackLayout.textGap
+                                      : isNarrow
+                                      ? 12
+                                      : 16,
+                                ),
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -341,63 +409,67 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                               )
                                             : null,
                                       ),
-                                    SignalBuilder(
-                                      builder: (context) {
-                                        final id = widget.trackId
-                                            .split(':')
-                                            .first;
-                                        final liked =
-                                            visibleSignal(
-                                              context,
-                                              trackLikeOverridesSignal,
-                                            )[id] ??
-                                            widget.isLiked;
-                                        final pending = visibleSignal(
-                                          context,
-                                          pendingTrackLikesSignal,
-                                        ).contains(id);
-                                        final disliked =
-                                            widget.isDisliked ||
-                                            visibleSignal(
-                                              context,
-                                              dislikedTracksSignal,
-                                            ).any(
-                                              (track) =>
-                                                  track.id.split(':').first ==
-                                                  id,
+                                    if (!Platform.isAndroid)
+                                      SignalBuilder(
+                                        builder: (context) {
+                                          final id = widget.trackId
+                                              .split(':')
+                                              .first;
+                                          final liked =
+                                              visibleSignal(
+                                                context,
+                                                trackLikeOverridesSignal,
+                                              )[id] ??
+                                              widget.isLiked;
+                                          final pending = visibleSignal(
+                                            context,
+                                            pendingTrackLikesSignal,
+                                          ).contains(id);
+                                          final disliked =
+                                              widget.isDisliked ||
+                                              visibleSignal(
+                                                context,
+                                                dislikedTracksSignal,
+                                              ).any(
+                                                (track) =>
+                                                    track.id.split(':').first ==
+                                                    id,
+                                              );
+                                          if (disliked &&
+                                              !_isHovered.value &&
+                                              !Platform.isAndroid) {
+                                            return const SizedBox(
+                                              width: 40,
+                                              height: 40,
                                             );
-                                        if (disliked &&
-                                            !_isHovered.value &&
-                                            !Platform.isAndroid) {
-                                          return const SizedBox(
-                                            width: 40,
-                                            height: 40,
+                                          }
+                                          return Tooltip(
+                                            message: liked
+                                                ? 'Убрать из любимых'
+                                                : 'В любимые',
+                                            child: AnimatedLikeButton(
+                                              key: ValueKey('track-like-$id'),
+                                              showBackground: false,
+                                              isLiked: liked,
+                                              size: 20,
+                                              onTap: () {
+                                                if (!pending) {
+                                                  unawaited(
+                                                    PlaybackController.toggleLike(
+                                                      trackId: widget.trackId,
+                                                      isLiked: liked,
+                                                    ),
+                                                  );
+                                                }
+                                              },
+                                            ),
                                           );
-                                        }
-                                        return Tooltip(
-                                          message: liked
-                                              ? 'Убрать из любимых'
-                                              : 'В любимые',
-                                          child: AnimatedLikeButton(
-                                            key: ValueKey('track-like-$id'),
-                                            isLiked: liked,
-                                            size: 20,
-                                            onTap: () {
-                                              if (!pending) {
-                                                unawaited(
-                                                  PlaybackController.toggleLike(
-                                                    trackId: widget.trackId,
-                                                    isLiked: liked,
-                                                  ),
-                                                );
-                                              }
-                                            },
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 8),
-                                    if (widget.durationMs != null)
+                                        },
+                                      ),
+                                    if (!Platform.isAndroid)
+                                      const SizedBox(width: 8),
+                                    if (!Platform.isAndroid &&
+                                        widget.durationMs != null)
                                       SizedBox(
                                         width: 48,
                                         child: Text(
@@ -413,7 +485,8 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                       )
                                     else if (widget.trailing != null)
                                       widget.trailing!,
-                                    const SizedBox(width: 8),
+                                    if (!Platform.isAndroid)
+                                      const SizedBox(width: 8),
                                     SizedBox(
                                       width: 40,
                                       child: Platform.isAndroid

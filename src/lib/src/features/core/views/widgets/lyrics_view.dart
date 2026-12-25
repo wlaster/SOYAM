@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection, SelectedContent;
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/features/core/providers/visual_effects_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
@@ -20,6 +21,11 @@ import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 const Duration _lyricTransitionDuration = Duration(milliseconds: 400);
 const Curve _lyricTransitionCurve = Curves.easeOutCubic;
 
+double _desktopLyricsInset(double width, TextAlign alignment) {
+  if (alignment == TextAlign.center) return 48;
+  return (width * 0.08).clamp(24.0, 144.0);
+}
+
 /// Shared type treatment for lyric text,
 /// which differ only in color, weight, and an optional highlight glow.
 TextStyle _lyricTextStyle({
@@ -29,7 +35,7 @@ TextStyle _lyricTextStyle({
 }) {
   return TextStyle(
     color: color,
-    fontSize: Platform.isAndroid ? 32 : 48,
+    fontSize: Platform.isAndroid ? 24 : 48,
     fontWeight: fontWeight,
     letterSpacing: -2.2,
     height: 1.1,
@@ -37,6 +43,16 @@ TextStyle _lyricTextStyle({
       ?glow,
       const Shadow(color: Colors.black45, blurRadius: 10, offset: Offset(0, 4)),
     ],
+  );
+}
+
+class LyricsBackButton extends StatelessWidget {
+  const LyricsBackButton({super.key});
+  @override
+  Widget build(BuildContext context) => IconButton.filledTonal(
+    tooltip: 'Назад',
+    onPressed: () => showLyricsSignal.value = false,
+    icon: const Icon(Icons.arrow_back_rounded),
   );
 }
 
@@ -212,88 +228,74 @@ class _LyricsWidgetState extends State<LyricsWidget> {
     return false;
   }
 
-  Widget _sourceControls(LyricsResult? result) {
-    final mode = result == null || result.items.isEmpty
-        ? ''
-        : !result.isSynced
-        ? 'Без синхронизации · прокрутка вручную'
-        : 'По строкам';
-    return Column(
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: EdgeInsets.only(left: Platform.isAndroid ? 0 : 20),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.12),
+  Widget _sourceControls() {
+    final colors = Theme.of(context).colorScheme;
+    final accent = Platform.isAndroid ? null : colors.primary;
+    final menu = DecoratedBox(
+      decoration: BoxDecoration(
+        color: accent == null
+            ? Colors.black.withValues(alpha: 0.18)
+            : desktopPlayerSurface(colors),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color:
+              accent?.withValues(alpha: 0.25) ??
+              colors.onSurface.withValues(alpha: 0.12),
+        ),
+      ),
+      child: AppContextMenu<String>(
+        key: const ValueKey('lyrics_source'),
+        borderRadius: BorderRadius.circular(18),
+        hoverColor: accent?.withValues(alpha: 0.12),
+        items: [
+          for (final entry in lyricsSources.entries)
+            if (entry.key == 'auto' ||
+                enabledLyricsSourcesSignal.value.contains(entry.key))
+              AppContextMenuItem(
+                value: entry.key,
+                label: entry.key == 'auto' ? 'Авто' : entry.value,
+                isSelected: lyricsSourceSignal.value == entry.key,
+              ),
+        ],
+        onSelected: (source) {
+          _manualReadingTimer?.cancel();
+          _manualReading = false;
+          _selectingLyrics = false;
+          _initialScrollDone = false;
+          hideLyricsOverlaySignal.value = false;
+          if (lyricsSourceSignal.value == source) {
+            retryLyrics(widget.trackId);
+          } else {
+            lyricsSourceSignal.value = source;
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.lyrics_rounded, size: 18, color: accent),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  lyricsSourceSignal.value == 'auto'
+                      ? 'Авто'
+                      : lyricsSources[lyricsSourceSignal.value] ?? 'Авто',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: accent == null ? null : TextStyle(color: accent),
                 ),
               ),
-              child: AppContextMenu<String>(
-                key: const ValueKey('lyrics_source'),
-                borderRadius: BorderRadius.circular(18),
-                items: [
-                  for (final entry in lyricsSources.entries)
-                    if (entry.key == 'auto' ||
-                        enabledLyricsSourcesSignal.value.contains(entry.key))
-                      AppContextMenuItem(
-                        value: entry.key,
-                        label: entry.key == 'auto' ? 'Авто' : entry.value,
-                        isSelected: lyricsSourceSignal.value == entry.key,
-                      ),
-                ],
-                onSelected: (source) {
-                  _manualReadingTimer?.cancel();
-                  _manualReading = false;
-                  _selectingLyrics = false;
-                  _initialScrollDone = false;
-                  hideLyricsOverlaySignal.value = false;
-                  if (lyricsSourceSignal.value == source) {
-                    retryLyrics(widget.trackId);
-                  } else {
-                    lyricsSourceSignal.value = source;
-                  }
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.lyrics_rounded, size: 18),
-                      const SizedBox(width: 8),
-                      Text(
-                        lyricsSourceSignal.value == 'auto'
-                            ? 'Авто'
-                            : lyricsSources[lyricsSourceSignal.value] ?? 'Авто',
-                      ),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.expand_more_rounded, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+              const SizedBox(width: 8),
+              Icon(Icons.expand_more_rounded, size: 18, color: accent),
+            ],
           ),
         ),
-        if (mode.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _FadingSourceLabel(
-              key: ValueKey(
-                '${widget.trackId}_${lyricsSourceSignal.value}_${identityHashCode(result)}',
-              ),
-              text: '${result!.providerName} · $mode',
-            ),
-          ),
-      ],
+      ),
+    );
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(padding: const EdgeInsets.only(left: 20), child: menu),
     );
   }
 
@@ -302,7 +304,9 @@ class _LyricsWidgetState extends State<LyricsWidget> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          error == null
+          Platform.isAndroid
+              ? 'Не удалось найти текст песни'
+              : error == null
               ? 'Текст не найден в выбранном источнике или сайт недоступен.\nПопробуйте LRCLIB, Genius или повторите загрузку.'
               : 'Не удалось загрузить текст.\n$error',
           textAlign: TextAlign.center,
@@ -323,9 +327,22 @@ class _LyricsWidgetState extends State<LyricsWidget> {
     return SignalBuilder(
       builder: (context) {
         final lyricsAsync = _result.value;
+        final textAlign = Platform.isAndroid
+            ? TextAlign.left
+            : switch (lyricsAlignmentSignal.value) {
+                LyricsAlignment.left => TextAlign.left,
+                LyricsAlignment.center => TextAlign.center,
+                LyricsAlignment.right => TextAlign.right,
+              };
         return Column(
           children: [
-            _sourceControls(lyricsAsync.value),
+            if (Platform.isAndroid)
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: LyricsBackButton(),
+              )
+            else
+              _sourceControls(),
             Expanded(
               child: SelectionArea(
                 key: ValueKey((widget.trackId, lyricsSourceSignal.value)),
@@ -354,7 +371,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                               Colors.white,
                               Colors.transparent,
                             ],
-                            stops: [0, 0.12, 0.72, 1],
+                            stops: [0, 0.06, 0.72, 1],
                           ).createShader(rect),
                           blendMode: BlendMode.dstIn,
                           child: ListView(
@@ -362,12 +379,18 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                               '${widget.trackId}_${result.providerName}_plain',
                             ),
                             primary: false,
-                            padding: EdgeInsets.fromLTRB(
-                              24,
-                              Platform.isWindows ? 32 : 8,
-                              24,
-                              constraints.maxHeight / 2,
-                            ),
+                            padding:
+                                EdgeInsets.symmetric(
+                                  horizontal: Platform.isAndroid
+                                      ? 24
+                                      : _desktopLyricsInset(
+                                          constraints.maxWidth,
+                                          textAlign,
+                                        ),
+                                ).copyWith(
+                                  top: constraints.maxHeight * .06 + 8,
+                                  bottom: constraints.maxHeight / 2,
+                                ),
                             children: [
                               _LyricsLines(
                                 children: [
@@ -379,7 +402,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                                       ),
                                       child: Text(
                                         line.text,
-                                        textAlign: TextAlign.center,
+                                        textAlign: textAlign,
                                         style: _lyricTextStyle(
                                           color: Theme.of(
                                             context,
@@ -411,9 +434,17 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                                 }
                               }
                             });
+                            final horizontalInset = Platform.isAndroid
+                                ? 0.0
+                                : _desktopLyricsInset(
+                                    constraints.maxWidth,
+                                    textAlign,
+                                  );
                             final textWidth =
                                 (constraints.maxWidth -
-                                        (Platform.isAndroid ? 32 : 96))
+                                        (Platform.isAndroid
+                                            ? 32
+                                            : horizontalInset * 2))
                                     .clamp(1.0, double.infinity);
                             final heights = lines.map((item) {
                               if (item is! LyricLine) return _rowHeight;
@@ -498,6 +529,8 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                                         controller: _scrollController,
                                         physics: const ClampingScrollPhysics(),
                                         padding: EdgeInsets.only(
+                                          left: horizontalInset,
+                                          right: horizontalInset,
                                           top: (anchor - heights.first / 2)
                                               .clamp(0.0, double.infinity),
                                           bottom: (viewportHeight - anchor)
@@ -531,6 +564,7 @@ class _LyricsWidgetState extends State<LyricsWidget> {
                                                           '${widget.trackId}_$index',
                                                         ),
                                                         item: item,
+                                                        textAlign: textAlign,
                                                         isActive: isActive,
                                                         distance: distance,
                                                         manualReading:
@@ -571,40 +605,6 @@ class _LyricsWidgetState extends State<LyricsWidget> {
 /// `RoundedPolygon` shapes with spring physics — near the top of the screen
 /// instead of a centered spinner, shown while the text is being fetched (no
 /// dark scrim behind it — see [lyricsSuppressDimSignal] in `layout.dart`).
-class _FadingSourceLabel extends StatefulWidget {
-  final String text;
-  const _FadingSourceLabel({required this.text, super.key});
-
-  @override
-  State<_FadingSourceLabel> createState() => _FadingSourceLabelState();
-}
-
-class _FadingSourceLabelState extends State<_FadingSourceLabel> {
-  Timer? _timer;
-  bool _visible = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _visible = false);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AnimatedOpacity(
-    opacity: _visible ? 1 : 0,
-    duration: const Duration(milliseconds: 200),
-    child: Text(widget.text),
-  );
-}
-
 class _LyricsLoadingIndicator extends StatelessWidget {
   const _LyricsLoadingIndicator();
 
@@ -634,6 +634,15 @@ class _AnimatedBlur extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) {
+      return SignalBuilder(
+        builder: (context) => vibeVisibleSignal.value ? _animation() : child,
+      );
+    }
+    return _animation();
+  }
+
+  Widget _animation() {
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: sigma),
       duration: _lyricTransitionDuration,
@@ -656,12 +665,14 @@ class _AnimatedBlur extends StatelessWidget {
 
 class _LyricRow extends StatelessWidget {
   final LyricItem item;
+  final TextAlign textAlign;
   final bool isActive;
   final int distance;
   final bool manualReading;
 
   const _LyricRow({
     required this.item,
+    required this.textAlign,
     required this.isActive,
     required this.distance,
     required this.manualReading,
@@ -677,11 +688,18 @@ class _LyricRow extends StatelessWidget {
     }
 
     final line = item as LyricLine;
+    final alignment = switch (textAlign) {
+      TextAlign.left => Alignment.centerLeft,
+      TextAlign.right => Alignment.centerRight,
+      _ => Alignment.center,
+    };
     var opacity = 1.0;
     var scale = 1.0;
     var blur = 0.0;
 
-    if (isActive || manualReading) {
+    if (Platform.isAndroid && !isActive && !manualReading) {
+      opacity = distance == 1 ? .62 : .40;
+    } else if (isActive || manualReading) {
       opacity = 1.0;
       scale = 1.0;
       blur = 0.0;
@@ -709,14 +727,13 @@ class _LyricRow extends StatelessWidget {
       child: Center(
         child: Container(
           width: double.infinity,
-          padding: EdgeInsets.symmetric(
-            horizontal: Platform.isAndroid ? 16 : 48,
-          ),
-          alignment: Alignment.center,
+          padding: EdgeInsets.symmetric(horizontal: Platform.isAndroid ? 4 : 0),
+          alignment: alignment,
           child: AnimatedScale(
             duration: _lyricTransitionDuration,
             curve: _lyricTransitionCurve,
             scale: scale,
+            alignment: Platform.isAndroid ? Alignment.center : alignment,
             child: AnimatedOpacity(
               duration: _lyricTransitionDuration,
               curve: _lyricTransitionCurve,
@@ -725,11 +742,13 @@ class _LyricRow extends StatelessWidget {
                 sigma: blur,
                 child: Text(
                   line.text,
-                  textAlign: TextAlign.center,
+                  textAlign: textAlign,
                   style: _lyricTextStyle(
                     color: onSurface,
                     fontWeight: isActive && !manualReading
                         ? FontWeight.w900
+                        : Platform.isAndroid
+                        ? FontWeight.w500
                         : FontWeight.w800,
                     glow: isActive && !manualReading
                         ? Shadow(
@@ -860,7 +879,10 @@ class _LyricsLinesState extends State<_LyricsLines> {
   @override
   Widget build(BuildContext context) => SelectionContainer(
     delegate: _delegate,
-    child: Column(children: widget.children),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: widget.children,
+    ),
   );
 }
 

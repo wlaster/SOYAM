@@ -190,7 +190,6 @@ void main() {
       addTearDown(
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
-      addTearDown(clearLyricsCache);
       playerStateSignal.value = state();
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: PlayerBar())),
@@ -230,6 +229,9 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(clipboardText, '$firstLine\n$secondLine');
+      // Release the lyrics retry timer before Flutter checks pending timers.
+      await tester.pumpWidget(const SizedBox.shrink());
+      clearLyricsCache();
     },
     variant: const TargetPlatformVariant({TargetPlatform.windows}),
   );

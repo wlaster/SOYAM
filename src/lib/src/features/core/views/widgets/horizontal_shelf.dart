@@ -2,6 +2,9 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/features/core/providers/navigation_provider.dart';
+import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
+import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/horizontal_scroll_fade.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 
@@ -14,7 +17,7 @@ import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 /// - forwards wheel deltas (dy + dx, so Shift+wheel works too) into
 ///   horizontal scroll,
 /// - enables dragging with mouse/trackpad/touch explicitly,
-/// - shows a bottom scrollbar thumb and previous/next arrows on desktop.
+/// - shows previous/next arrows on desktop.
 class HorizontalShelf extends StatefulWidget {
   final double height;
   final double coverExtent;
@@ -132,6 +135,7 @@ class _HorizontalShelfState extends State<HorizontalShelf> {
       onPointerSignal: _onPointerSignal,
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(
+          scrollbars: false,
           dragDevices: const {
             PointerDeviceKind.touch,
             PointerDeviceKind.stylus,
@@ -140,15 +144,12 @@ class _HorizontalShelfState extends State<HorizontalShelf> {
             PointerDeviceKind.mouse,
           },
         ),
-        child: Scrollbar(
+        child: ListView.builder(
           controller: _controller,
-          child: ListView.builder(
-            controller: _controller,
-            scrollDirection: Axis.horizontal,
-            padding: widget.padding,
-            itemCount: widget.itemCount,
-            itemBuilder: widget.itemBuilder,
-          ),
+          scrollDirection: Axis.horizontal,
+          padding: widget.padding,
+          itemCount: widget.itemCount,
+          itemBuilder: widget.itemBuilder,
         ),
       ),
     );
@@ -182,4 +183,95 @@ class _HorizontalShelfState extends State<HorizontalShelf> {
       ),
     );
   }
+}
+
+class ShelfHeading extends StatelessWidget {
+  const ShelfHeading({
+    required this.artists,
+    required this.count,
+    required this.item,
+    super.key,
+  });
+  final bool artists;
+  final int count;
+  final ({String id, String name, String? cover, String? detail}) Function(int)
+  item;
+  Future<void> _open(BuildContext context) async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (sheet) => Scaffold(
+          backgroundColor: Colors.transparent,
+          body: ScrollHeader(
+            header: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Row(
+                children: [
+                  MobileBackButton(onPressed: () => Navigator.pop(sheet)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      artists ? 'Все артисты' : 'Все альбомы',
+                      style: Theme.of(sheet).textTheme.headlineSmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            body: Builder(
+              builder: (bodyContext) => ListView.builder(
+                padding: EdgeInsets.only(
+                  top: bodyContext.headerInset,
+                  bottom: sheet.playerInset + 8,
+                ),
+                itemCount: count,
+                itemBuilder: (context, index) {
+                  final entry = item(index);
+                  return ListTile(
+                    leading: AppCover(
+                      coverUrl: entry.cover,
+                      size: 52,
+                      circle: artists,
+                    ),
+                    title: Text(entry.name),
+                    subtitle: entry.detail?.isNotEmpty == true
+                        ? Text(entry.detail!)
+                        : null,
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.pop(sheet, entry.id),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (id != null && context.mounted) {
+      navigateTo(artists ? AppSection.artist : AppSection.album, id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: () => _open(context),
+    child: Row(
+      children: [
+        Flexible(
+          child: Text(
+            artists ? 'Артисты' : 'Альбомы',
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(
+          height: 48,
+          child: Icon(
+            Icons.chevron_right_rounded,
+            semanticLabel: 'Показать все',
+          ),
+        ),
+      ],
+    ),
+  );
 }

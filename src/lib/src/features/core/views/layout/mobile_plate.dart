@@ -2,7 +2,6 @@ import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
-import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/playback_feedback.dart';
 import 'package:yayma/src/features/core/views/widgets/track_elements.dart';
 import 'package:yayma/src/features/core/views/widgets/track_title.dart';
@@ -20,8 +19,7 @@ class MiniPlateLayout {
   /// Left inset of the title / artist block.
   static const double titleInset = 80;
 
-  /// Gap between the title block and the play button.
-  static const double titleGap = 64;
+  static const radius = 24.0;
 
   static const double coverSize = 48;
 
@@ -30,10 +28,7 @@ class MiniPlateLayout {
 
   /// Width of the title block inside the plate.
   static double titleWidth(double plateWidth) =>
-      plateWidth - titleInset - titleGap;
-
-  /// Width of the progress bar inside the plate.
-  static double progressWidth(double plateWidth) => plateWidth - sideInset * 2;
+      (plateWidth - titleInset - 108).clamp(0, double.infinity);
 }
 
 /// Surface of the mini plate: background colour, opacity, blur and border.
@@ -53,17 +48,16 @@ class MiniPlateSurface {
   });
 
   /// Background colour of the plate.
-  Color get color =>
-      Color.lerp(colorScheme.surfaceContainerHighest, Colors.black, 0.4) ??
-      colorScheme.surface;
+  Color get color => Color.alphaBlend(
+    colorScheme.primary.withValues(alpha: .20),
+    colorScheme.surfaceContainer,
+  );
 
   /// Opacity of the plate background.
-  double get alpha => lyricsStyle ? 0.5 : 0.9;
+  double get alpha => lyricsStyle ? 0.82 : 1.0;
 
   /// Blur sigma of the plate backdrop.
   double get blur => lyricsStyle ? 0.0 : 2.0;
-
-  Color get borderColor => colorScheme.onSurface.withValues(alpha: 0.08);
 }
 
 /// Title and artist block of the mini plate.
@@ -95,14 +89,15 @@ class MiniTrackTextInfo extends StatelessWidget {
                         ? () => copyTrackText(meta.title)
                         : null,
                     child: Text(
-                      meta.title,
+                      meta.version?.isNotEmpty == true
+                          ? '${meta.title} (${meta.version})'
+                          : meta.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: trackTitleStyle(context, weight: FontWeight.bold),
                     ),
                   ),
                 ),
-                TrackVersionWidget(version: meta.version, fontSize: 12),
               ],
             ),
             ArtistNamesWidget(
@@ -117,6 +112,33 @@ class MiniTrackTextInfo extends StatelessWidget {
   }
 }
 
+class MiniTransport extends StatelessWidget {
+  const MiniTransport({super.key});
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      SignalBuilder(
+        builder: (context) {
+          final id = trackMetadataSignal().id;
+          final liked = isLikedSignal();
+          return IconButton(
+            tooltip: liked ? 'Убрать из любимых' : 'В любимые',
+            icon: Icon(
+              liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+              color: liked ? Theme.of(context).colorScheme.primary : null,
+            ),
+            onPressed: id == null
+                ? null
+                : () => PlaybackController.toggleLike(trackId: id),
+          );
+        },
+      ),
+      const MiniPlayPauseButton(),
+    ],
+  );
+}
+
 /// Play / pause button of the mini plate.
 class MiniPlayPauseButton extends StatelessWidget {
   const MiniPlayPauseButton({super.key});
@@ -128,7 +150,10 @@ class MiniPlayPauseButton extends StatelessWidget {
         final isPlaying = isPlayingSignal();
         final showBuffering = showBufferingIndicatorSignal.value;
         return IconButton(
-          iconSize: 48,
+          tooltip: isPlaying ? 'Пауза' : 'Воспроизвести',
+          padding: EdgeInsets.zero,
+          color: Theme.of(context).colorScheme.primary,
+          iconSize: 40,
           icon: showBuffering
               ? M3ECircularWavyProgressIndicator(
                   strokeWidth: 3,
@@ -159,46 +184,30 @@ class MiniPlayPauseButton extends StatelessWidget {
   }
 }
 
-/// Read-only progress slider of the mini plate.
-///
-/// The mini player uses an interactive variant of it, the full player this
-/// one for the collapsed copy.
-class MiniProgressSlider extends StatelessWidget {
-  const MiniProgressSlider({super.key});
-
+/// Read-only playback progress painted behind the mini-player content.
+class MiniProgressFill extends StatelessWidget {
+  const MiniProgressFill({super.key});
   @override
-  Widget build(BuildContext context) {
-    return SignalBuilder(
-      builder: (context) {
-        final progress = trackProgressSignal();
-        final max = progress.durationMs > 0 ? progress.durationMs : 1.0;
-
-        return IgnorePointer(
-          child: M3ESlider(
-            value: progress.positionMs.clamp(0.0, max),
-            max: max,
-            decoration: miniProgressSliderDecoration(
-              Theme.of(context).colorScheme,
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final progress = trackProgressSignal();
+      final fraction = progress.durationMs > 0
+          ? (progress.positionMs / progress.durationMs).clamp(0.0, 1.0)
+          : 0.0;
+      return IgnorePointer(
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: FractionallySizedBox(
+            widthFactor: fraction,
+            heightFactor: 1,
+            child: ColoredBox(
+              color: Theme.of(
+                context,
+              ).colorScheme.primary.withValues(alpha: .16),
             ),
-            onChanged: (_) {},
           ),
-        );
-      },
-    );
-  }
-}
-
-/// Decoration of the mini plate progress slider.
-///
-/// The interactive slider of the mini player and the read-only one of the
-/// collapsed copy share it, so they look identical when they replace each
-/// other at the end of the collapse.
-M3ESliderDecoration miniProgressSliderDecoration(ColorScheme colorScheme) {
-  return expressSliderDecoration(
-    activeColor: colorScheme.primary,
-    inactiveColor: colorScheme.onSurface.withValues(alpha: 0.08),
-    trackHeight: 3,
-    thumbWidth: 3,
-    thumbHeight: 10,
+        ),
+      );
+    },
   );
 }

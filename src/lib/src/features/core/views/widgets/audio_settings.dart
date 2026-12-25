@@ -1,14 +1,63 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
+import 'package:yayma/src/features/core/views/widgets/choice_sheet.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/horizontal_scroll_fade.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/playback/providers/equalizer_profiles.dart';
 import 'package:yayma/src/features/playback/providers/playback_provider.dart';
 import 'package:yayma/src/rust/api/models.dart';
+
+class EqualizerPage extends StatelessWidget {
+  const EqualizerPage({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.transparent,
+    body: DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Row(
+              children: [
+                MobileBackButton(onPressed: () => Navigator.pop(context)),
+                const SizedBox(width: 8),
+                const Expanded(child: CommonPageTitle(title: 'Эквалайзер')),
+              ],
+            ),
+          ),
+          const TabBar(
+            tabs: [
+              Tab(text: 'Частоты'),
+              Tab(text: 'Эффекты (DSP)'),
+            ],
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(bottom: context.playerInset + 12),
+                    child: const _EqualizerView(),
+                  ),
+                  const _EffectsView(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 class AudioSettingsDialog extends StatefulWidget {
   final bool bottomSheet;
@@ -228,6 +277,7 @@ class _EqualizerViewState extends State<_EqualizerView> {
   Future<String?> _askName(String initial) async {
     final controller = TextEditingController(text: initial);
     final result = await showDialog<String>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Свой профиль'),
@@ -275,6 +325,7 @@ class _EqualizerViewState extends State<_EqualizerView> {
     final source = _selected;
     if (source == null) return;
     final confirmed = await showDialog<bool>(
+      useRootNavigator: false,
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Заменить настройки профиля?'),
@@ -317,47 +368,78 @@ class _EqualizerViewState extends State<_EqualizerView> {
           Row(
             children: [
               Expanded(
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey(_profiles.selectedId),
-                  initialValue: _profiles.selectedId,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                  ),
-                  isExpanded: true,
-                  borderRadius: BorderRadius.circular(12),
-                  dropdownColor: Theme.of(
-                    context,
-                  ).colorScheme.surfaceContainerHighest,
-                  decoration: const InputDecoration(
-                    labelText: 'Профиль эквалайзера',
-                    isDense: true,
-                  ),
-                  hint: const Text('Текущие настройки'),
-                  items: _profiles.all
-                      .map(
-                        (profile) => DropdownMenuItem(
-                          value: profile.id,
-                          child: Text(
-                            profile.name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                child: Platform.isAndroid
+                    ? TextButton.icon(
+                        onPressed: !_loaded || _busy
+                            ? null
+                            : () async {
+                                final id = await showChoiceSheet<String>(
+                                  context,
+                                  title: 'Профиль эквалайзера',
+                                  description:
+                                      'Выберите готовый профиль или сохранённые настройки частот.',
+                                  selected: _profiles.selectedId,
+                                  options: [
+                                    for (final p in _profiles.all)
+                                      (p.id, p.name),
+                                  ],
+                                );
+                                if (mounted && id != null) {
+                                  await _apply(
+                                    _profiles.all.firstWhere((p) => p.id == id),
+                                  );
+                                }
+                              },
+                        icon: const Icon(Icons.expand_more_rounded),
+                        label: Text(
+                          selected?.name ?? 'Текущие настройки',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       )
-                      .toList(),
-                  onChanged: !_loaded || _busy
-                      ? null
-                      : (id) {
-                          if (id != null) {
-                            unawaited(
-                              _apply(
-                                _profiles.all.firstWhere((p) => p.id == id),
+                    : DropdownButtonFormField<String>(
+                        key: ValueKey(_profiles.selectedId),
+                        initialValue: _profiles.selectedId,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                        isExpanded: true,
+                        borderRadius: BorderRadius.circular(12),
+                        dropdownColor: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                        decoration: const InputDecoration(
+                          labelText: 'Профиль эквалайзера',
+                          isDense: true,
+                        ),
+                        hint: const Text('Текущие настройки'),
+                        items: _profiles.all
+                            .map(
+                              (profile) => DropdownMenuItem(
+                                value: profile.id,
+                                child: Text(
+                                  profile.name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            );
-                          }
-                        },
-                ),
+                            )
+                            .toList(),
+                        onChanged: !_loaded || _busy
+                            ? null
+                            : (id) {
+                                if (id != null) {
+                                  unawaited(
+                                    _apply(
+                                      _profiles.all.firstWhere(
+                                        (p) => p.id == id,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                      ),
               ),
               const SizedBox(width: 8),
               IconButton(
@@ -367,9 +449,9 @@ class _EqualizerViewState extends State<_EqualizerView> {
                     : null,
                 icon: const Icon(Icons.add_rounded),
               ),
-              PopupMenuButton<String>(
+              _ProfileMenu(
                 tooltip: 'Копировать настройки в свой профиль',
-                style: IconButtonTheme.of(context).style,
+
                 enabled:
                     !_busy &&
                     selected != null &&
@@ -378,22 +460,15 @@ class _EqualizerViewState extends State<_EqualizerView> {
                 icon: const Icon(Icons.copy_rounded),
                 onSelected: (id) =>
                     id == 'new' ? unawaited(_create()) : unawaited(_copyTo(id)),
-                itemBuilder: (context) => [
-                  if (_profiles.canCreate)
-                    const PopupMenuItem(
-                      value: 'new',
-                      child: Text('В новый профиль'),
-                    ),
-                  ..._profiles.custom
-                      .where((p) => p.id != selected?.id)
-                      .map(
-                        (p) => PopupMenuItem(value: p.id, child: Text(p.name)),
-                      ),
+                options: [
+                  if (_profiles.canCreate) ('new', 'В новый профиль'),
+                  for (final p in _profiles.custom)
+                    if (p.id != selected?.id) (p.id, p.name),
                 ],
               ),
-              PopupMenuButton<String>(
+              _ProfileMenu(
                 tooltip: 'Управление своим профилем',
-                style: IconButtonTheme.of(context).style,
+
                 enabled: editable && !_busy,
                 onSelected: (action) async {
                   if (action == 'rename') {
@@ -412,16 +487,10 @@ class _EqualizerViewState extends State<_EqualizerView> {
                   await _save();
                   if (mounted) setState(() {});
                 },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'rename', child: Text('Переименовать')),
-                  PopupMenuItem(
-                    value: 'reset',
-                    child: Text('Сбросить настройки'),
-                  ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: Text('Удалить профиль'),
-                  ),
+                options: const [
+                  ('rename', 'Переименовать'),
+                  ('reset', 'Сбросить настройки'),
+                  ('delete', 'Удалить профиль'),
                 ],
               ),
             ],
@@ -471,72 +540,86 @@ class _EqualizerViewState extends State<_EqualizerView> {
                 child: Container(
                   padding: const EdgeInsets.fromLTRB(10, 18, 12, 8),
                   decoration: BoxDecoration(
-                    color: cs.onSurface.withValues(alpha: 0.03),
+                    color: Platform.isAndroid
+                        ? cs.surfaceContainer
+                        : cs.onSurface.withValues(alpha: 0.03),
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(
                       color: cs.onSurface.withValues(alpha: 0.05),
                     ),
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildGainRuler(context),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            const minBandWidth = 38.0;
-                            final bandCount = eq.bands.length;
-                            final needsScroll =
-                                constraints.maxWidth < minBandWidth * bandCount;
+                  child: Platform.isAndroid && eq.bands.length > 1
+                      ? _buildBandPages(
+                          context,
+                          eq.bands,
+                          accent,
+                          enabled &&
+                              _loaded &&
+                              !_busy &&
+                              _selected != null &&
+                              !_selected!.builtIn,
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildGainRuler(context),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  const minBandWidth = 38.0;
+                                  final bandCount = eq.bands.length;
+                                  final needsScroll =
+                                      constraints.maxWidth <
+                                      minBandWidth * bandCount;
 
-                            final bandsRow = Row(
-                              children: eq.bands.map((band) {
-                                final child = _buildBand(
-                                  context,
-                                  band,
-                                  accent,
-                                  enabled &&
-                                      _loaded &&
-                                      !_busy &&
-                                      _selected != null &&
-                                      !_selected!.builtIn,
-                                );
-                                return needsScroll
-                                    ? SizedBox(
-                                        width: minBandWidth,
-                                        child: child,
-                                      )
-                                    : Expanded(child: child);
-                              }).toList(),
-                            );
+                                  final bandsRow = Row(
+                                    children: eq.bands.map((band) {
+                                      final child = _buildBand(
+                                        context,
+                                        band,
+                                        accent,
+                                        enabled &&
+                                            _loaded &&
+                                            !_busy &&
+                                            _selected != null &&
+                                            !_selected!.builtIn,
+                                      );
+                                      return needsScroll
+                                          ? SizedBox(
+                                              width: minBandWidth,
+                                              child: child,
+                                            )
+                                          : Expanded(child: child);
+                                    }).toList(),
+                                  );
 
-                            final content = Stack(
-                              children: [
-                                Positioned.fill(
-                                  child: _buildGrid(context, accent),
-                                ),
-                                bandsRow,
-                              ],
-                            );
+                                  final content = Stack(
+                                    children: [
+                                      Positioned.fill(
+                                        child: _buildGrid(context, accent),
+                                      ),
+                                      bandsRow,
+                                    ],
+                                  );
 
-                            if (!needsScroll) return content;
+                                  if (!needsScroll) return content;
 
-                            return HorizontalScrollFade(
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: SizedBox(
-                                  width: minBandWidth * bandCount,
-                                  height: constraints.maxHeight,
-                                  child: content,
-                                ),
+                                  return HorizontalScrollFade(
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: SizedBox(
+                                        width: minBandWidth * bandCount,
+                                        height: constraints.maxHeight,
+                                        child: content,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
-                            );
-                          },
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -552,7 +635,9 @@ class _EqualizerViewState extends State<_EqualizerView> {
       margin: const EdgeInsets.symmetric(vertical: 16),
       padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
       decoration: BoxDecoration(
-        color: cs.onSurface.withValues(alpha: 0.04),
+        color: Platform.isAndroid
+            ? cs.surfaceContainer
+            : cs.onSurface.withValues(alpha: 0.04),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: cs.onSurface.withValues(alpha: 0.06)),
       ),
@@ -594,6 +679,92 @@ class _EqualizerViewState extends State<_EqualizerView> {
             onChanged: (val) =>
                 unawaited(PlaybackController.setEqualizerEnabled(enabled: val)),
             activeThumbColor: accent,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBandPages(
+    BuildContext context,
+    List<BandDto> bands,
+    Color accent,
+    bool editable,
+  ) {
+    final split = (bands.length + 1) ~/ 2;
+    final pages = [bands.take(split), bands.skip(split)];
+    return DefaultTabController(
+      length: 2,
+      child: Column(
+        children: [
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildGainRuler(context),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _buildGrid(context, accent),
+                      TabBarView(
+                        children: [
+                          for (final group in pages)
+                            Row(
+                              children: [
+                                for (final band in group)
+                                  Expanded(
+                                    child: _buildBand(
+                                      context,
+                                      band,
+                                      accent,
+                                      editable,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 42,
+            child: TabBar(
+              dividerColor: Colors.transparent,
+              labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+              labelColor: Theme.of(context).colorScheme.onPrimaryContainer,
+              unselectedLabelColor: Theme.of(
+                context,
+              ).colorScheme.onSurfaceVariant,
+              indicatorSize: TabBarIndicatorSize.tab,
+              indicator: BoxDecoration(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              tabs: [
+                for (final group in pages)
+                  Tab(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _rangeLabel(
+                          group.first.frequency,
+                          group.last.frequency,
+                        ),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ],
       ),
@@ -663,7 +834,7 @@ class _EqualizerViewState extends State<_EqualizerView> {
     bool enabled,
   ) {
     final cs = Theme.of(context).colorScheme;
-    final gain = band.gainDb.clamp(-12.0, 12.0);
+    final gain = band.gainDb.clamp(-12.0, 12.0).round().toDouble();
     final isNeutral = gain.abs() < 0.05;
 
     return Column(
@@ -683,7 +854,7 @@ class _EqualizerViewState extends State<_EqualizerView> {
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                '${gain > 0 ? '+' : ''}${gain.toStringAsFixed(1)}',
+                '${gain > 0 ? '+' : ''}${gain.toStringAsFixed(0)}',
                 style: TextStyle(
                   fontSize: 9,
                   color: isNeutral
@@ -704,6 +875,7 @@ class _EqualizerViewState extends State<_EqualizerView> {
             value: gain,
             min: -12,
             max: 12,
+            divisions: 24,
             enabled: enabled,
             decoration: M3ESliderDecoration(
               colors: _audioSliderColors(cs, accent, enabled),
@@ -711,7 +883,9 @@ class _EqualizerViewState extends State<_EqualizerView> {
               thumbWidth: 8,
               thumbHeight: 14,
             ),
-            onChanged: enabled ? (val) => _changeBand(band.index, val) : null,
+            onChanged: enabled
+                ? (val) => _changeBand(band.index, val.roundToDouble())
+                : null,
             onChangeEnd: enabled ? (_) => unawaited(_save()) : null,
           ),
         ),
@@ -731,6 +905,13 @@ class _EqualizerViewState extends State<_EqualizerView> {
         ),
       ],
     );
+  }
+
+  String _rangeLabel(double first, double last) {
+    if (first >= 1000) {
+      return '${(first / 1000).toStringAsFixed(0)}–${(last / 1000).toStringAsFixed(0)} кГц';
+    }
+    return '${first.round()}–${last.round()} Гц';
   }
 
   String _formatFreq(double freq) {
@@ -773,7 +954,7 @@ class _EffectsView extends StatelessWidget {
 
         return ListView.separated(
           itemCount: effects.length,
-          padding: const EdgeInsets.symmetric(vertical: 16),
+          padding: EdgeInsets.only(top: 16, bottom: 16 + context.playerInset),
           separatorBuilder: (context, index) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
             final effect = effects[index];
@@ -1063,4 +1244,51 @@ M3ESliderColors _audioSliderColors(ColorScheme cs, Color accent, bool enabled) {
     disabledActiveTickColor: muted,
     disabledInactiveTickColor: track,
   );
+}
+
+class _ProfileMenu extends StatelessWidget {
+  const _ProfileMenu({
+    required this.tooltip,
+    required this.enabled,
+    required this.options,
+    required this.onSelected,
+    this.icon,
+  });
+  final String tooltip;
+  final bool enabled;
+  final List<(String, String)> options;
+  final ValueChanged<String> onSelected;
+  final Widget? icon;
+  @override
+  Widget build(BuildContext context) {
+    if (!Platform.isAndroid) {
+      return PopupMenuButton<String>(
+        style: IconButtonTheme.of(context).style,
+        tooltip: tooltip,
+        icon: icon,
+        enabled: enabled,
+        onSelected: onSelected,
+        itemBuilder: (_) => [
+          for (final (id, label) in options)
+            PopupMenuItem(value: id, child: Text(label)),
+        ],
+      );
+    }
+    return IconButton(
+      tooltip: tooltip,
+      icon: icon ?? const Icon(Icons.more_vert_rounded),
+      onPressed: !enabled
+          ? null
+          : () async {
+              final result = await showChoiceSheet(
+                context,
+                title: tooltip,
+                options: options,
+              );
+              if (context.mounted && result != null) {
+                onSelected(result);
+              }
+            },
+    );
+  }
 }

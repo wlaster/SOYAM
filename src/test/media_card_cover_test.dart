@@ -4,7 +4,7 @@ import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/media_card.dart';
 
 void main() {
-  testWidgets('album card uses rounded square and soft cover shadow', (
+  testWidgets('album card uses rounded square without a shadow', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -24,10 +24,9 @@ void main() {
       decorations.any(
         (widget) =>
             widget.decoration is BoxDecoration &&
-            (widget.decoration! as BoxDecoration).boxShadow?.first.blurRadius ==
-                12,
+            (widget.decoration! as BoxDecoration).boxShadow?.isNotEmpty == true,
       ),
-      isTrue,
+      isFalse,
     );
     expect(tester.takeException(), isNull);
   });
