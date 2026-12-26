@@ -192,12 +192,7 @@ class TrackContextActions {
       final kindStr = value.substring(7);
       final kind = int.tryParse(kindStr);
       if (kind != null) {
-        final success = await addTrackToPlaylistAction(kind, trackId, albumId);
-        if (success) {
-          showAppSuccess('Добавлено в плейлист');
-        } else {
-          showAppError('Ошибка при добавлении');
-        }
+        await toggleTrackInPlaylistAction(kind, trackId, albumId);
       }
       return;
     }

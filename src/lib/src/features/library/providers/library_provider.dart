@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
+import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/services/debouncer.dart';
 import 'package:yayma/src/features/core/services/rust_bridge.dart';
@@ -636,6 +637,48 @@ Future<bool> removeTrackFromPlaylistAction(
     await refreshPlaylists();
   }
   return success;
+}
+
+final _playlistToggles = <(int, String)>{};
+
+Future<void> toggleTrackInPlaylistAction(
+  int kind,
+  String trackId,
+  String? albumId,
+) async {
+  final key = (kind, trackId);
+  if (!_playlistToggles.add(key)) return;
+  try {
+    final playlist = playlistsSignal.value
+        .where((p) => p.kind == kind)
+        .firstOrNull;
+    final details = playlist == null
+        ? null
+        : await runRustFetch(
+            (ctx) =>
+                getPlaylistDetails(ctx: ctx, uid: playlist.uid, kind: kind),
+            notifyErrors: false,
+          );
+    if (details == null) {
+      showAppError('Не удалось проверить треки в плейлисте');
+      return;
+    }
+
+    final present = details.tracks.any((track) => track.id == trackId);
+    final success = await (present
+        ? removeTrackFromPlaylistAction(kind, trackId, albumId)
+        : addTrackToPlaylistAction(kind, trackId, albumId));
+    if (!success) {
+      showAppError('Не удалось изменить плейлист');
+      return;
+    }
+    requestGlobalRefresh();
+    showAppSuccess(
+      present ? 'Трек удалён из плейлиста' : 'Трек добавлен в плейлист',
+    );
+  } finally {
+    _playlistToggles.remove(key);
+  }
 }
 
 Future<bool> moveTrackInPlaylistAction(

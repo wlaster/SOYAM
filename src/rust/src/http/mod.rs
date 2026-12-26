@@ -1,5 +1,6 @@
 mod recommendations;
 use crate::api::models::AudioQuality;
+use crate::util::track::{CleanId, extract_ids, like_entity_id};
 use chrono::Utc;
 use parking_lot::RwLock;
 use serde_json;
@@ -846,13 +847,21 @@ impl ApiService {
         track_id: String,
         album_id: String,
     ) -> Result<()> {
-        let track = TrackShort {
-            id: track_id,
-            album_id: Some(album_id),
-        };
-
-        let diff = Diff::new(DiffOp::insert(0), vec![track]);
-        self.modify_playlist_with_revision_retry(kind, diff).await?;
+        let entity = like_entity_id(&track_id, Some(&album_id));
+        self.modify_playlist_with_revision_retry(kind, |playlist| {
+            let tracks = Self::playlist_track_ids(playlist)?;
+            if tracks
+                .iter()
+                .any(|id| id.to_base_id() == track_id.to_base_id())
+            {
+                return Ok(None);
+            }
+            Ok(Some(Diff::new(
+                DiffOp::insert(0),
+                vec![Self::playlist_diff_track(&entity)],
+            )))
+        })
+        .await?;
         Ok(())
     }
 
@@ -862,14 +871,40 @@ impl ApiService {
         track_id: String,
         album_id: String,
     ) -> Result<()> {
-        let track = TrackShort {
-            id: track_id,
-            album_id: Some(album_id),
-        };
-
-        let diff = Diff::new(DiffOp::delete(0, 1), vec![track]);
-        self.modify_playlist_with_revision_retry(kind, diff).await?;
+        let entity = like_entity_id(&track_id, Some(&album_id));
+        self.modify_playlist_with_revision_retry(kind, |playlist| {
+            let tracks = Self::playlist_track_ids(playlist)?;
+            let index = tracks.iter().position(|id| id == &entity).or_else(|| {
+                tracks
+                    .iter()
+                    .position(|id| id.to_base_id() == track_id.to_base_id())
+            });
+            Ok(index.map(|index| {
+                Diff::new(
+                    DiffOp::delete(index, index + 1),
+                    vec![Self::playlist_diff_track(&tracks[index])],
+                )
+            }))
+        })
+        .await?;
         Ok(())
+    }
+
+    fn playlist_track_ids(playlist: &Playlist) -> Result<Vec<String>> {
+        match playlist.tracks.as_ref() {
+            Some(tracks) => Ok(extract_ids(tracks)),
+            None if playlist.track_count == 0 => Ok(Vec::new()),
+            None => {
+                Err(std::io::Error::other("Playlist response is missing track positions").into())
+            }
+        }
+    }
+
+    fn playlist_diff_track(entity: &str) -> TrackShort {
+        match entity.split_once(':') {
+            Some((id, album)) => TrackShort::new(id, Some(album.to_owned())),
+            None => TrackShort::from_id(entity),
+        }
     }
 
     pub async fn move_track_in_playlist(
@@ -895,9 +930,9 @@ impl ApiService {
         );
         let diff_insert = Diff::new(DiffOp::insert(to_index), vec![track]);
 
-        self.modify_playlist_with_revision_retry(kind, diff_delete)
+        self.modify_playlist_with_revision_retry(kind, |_| Ok(Some(diff_delete.clone())))
             .await?;
-        self.modify_playlist_with_revision_retry(kind, diff_insert)
+        self.modify_playlist_with_revision_retry(kind, |_| Ok(Some(diff_insert.clone())))
             .await?;
 
         Ok(())
@@ -907,18 +942,23 @@ impl ApiService {
     /// Precondition Failed do a single `fetch_playlist_bare` refetch and one retry.
     /// A second 412 (or any other error) is returned to the caller (RELOAD semantics
     /// are decided upstream). At most 1 retry per call.
-    async fn modify_playlist_with_revision_retry(&self, kind: u32, diff: Diff) -> Result<Playlist> {
-        let playlist = self.fetch_playlist_bare(kind).await?;
-        let opts = ModifyPlaylistOptions::new(self.user_id, kind, diff.clone(), playlist.revision);
-        match self.client.modify_playlist(&opts).await {
-            Ok(updated) => Ok(updated),
-            Err(e) if is_precondition_failed(&e) => {
-                let fresh = self.fetch_playlist_bare(kind).await?;
-                let retry_opts =
-                    ModifyPlaylistOptions::new(self.user_id, kind, diff, fresh.revision);
-                Ok(self.client.modify_playlist(&retry_opts).await?)
+    async fn modify_playlist_with_revision_retry(
+        &self,
+        kind: u32,
+        diff_for: impl Fn(&Playlist) -> Result<Option<Diff>>,
+    ) -> Result<()> {
+        let mut retry = true;
+        loop {
+            let playlist = self.fetch_playlist_bare(kind).await?;
+            let Some(diff) = diff_for(&playlist)? else {
+                return Ok(());
+            };
+            let opts = ModifyPlaylistOptions::new(self.user_id, kind, diff, playlist.revision);
+            match self.client.modify_playlist(&opts).await {
+                Ok(_) => return Ok(()),
+                Err(e) if retry && is_precondition_failed(&e) => retry = false,
+                Err(e) => return Err(e.into()),
             }
-            Err(e) => Err(e.into()),
         }
     }
 

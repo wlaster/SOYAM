@@ -8,6 +8,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/app/session.dart';
 import 'package:yayma/src/features/core/providers/navigation_provider.dart';
 import 'package:yayma/src/features/core/providers/notification_provider.dart';
+import 'package:yayma/src/features/core/services/rust_bridge.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_context_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
@@ -86,9 +87,29 @@ class _PlaylistViewState extends State<PlaylistView> {
       final nav = currentNavStateSignal.peek();
       if (nav.section == AppSection.playlist &&
           nav.id == '${widget.uid}:${widget.kind}') {
-        unawaited(_playlistAsync.refresh());
+        unawaited(_refreshPlaylist());
       }
     });
+  }
+
+  Future<void> _refreshPlaylist() async {
+    final meta = _playlistMetadata.peek();
+    final ctx = appContextSignal.peek();
+    if (_searchQuery.peek().isEmpty || meta == null || ctx == null) {
+      await _playlistAsync.refresh();
+      return;
+    }
+
+    final fullPlaylist = runRustFetch(
+      (ctx) =>
+          rust.getPlaylistDetails(ctx: ctx, uid: meta.uid, kind: meta.kind),
+      notifyErrors: false,
+    );
+    await _playlistAsync.refresh();
+    final updated = await fullPlaylist;
+    if (mounted && _searchQuery.peek().isNotEmpty && updated != null) {
+      _playlistMetadata.value = updated;
+    }
   }
 
   @override
@@ -130,7 +151,7 @@ class _PlaylistViewState extends State<PlaylistView> {
           playlist: meta,
           tracks: state.value?.tracks ?? [],
           isLoading: state.isLoading,
-          refresh: () => _playlistAsync.refresh(),
+          refresh: _refreshPlaylist,
           searchController: _searchController,
         );
       },
@@ -161,6 +182,28 @@ class _PlaylistContentState extends State<_PlaylistContent> {
   // List of tracks for local manipulations (reorder)
   late List<SimpleTrackDto> _localTracks;
   bool _isDownloading = false;
+
+  String get _playlistSummary {
+    final count = widget.playlist.trackCount;
+    final noun = switch ((count % 100, count % 10)) {
+      (>= 11 && <= 14, _) => 'треков',
+      (_, 1) => 'трек',
+      (_, >= 2 && <= 4) => 'трека',
+      _ => 'треков',
+    };
+    final total = Duration(
+      milliseconds: widget.playlist.tracks.fold(
+        0,
+        (sum, track) => sum + track.durationMs,
+      ),
+    );
+    final duration = [
+      if (total.inHours > 0) '${total.inHours} ч',
+      if (total.inMinutes > 0) '${total.inMinutes % 60} мин',
+      if (total.inHours == 0) '${total.inSeconds % 60} с',
+    ].join(' ');
+    return '${formatCount(count)} $noun · $duration';
+  }
 
   @override
   void initState() {
@@ -250,6 +293,20 @@ class _PlaylistContentState extends State<_PlaylistContent> {
     }
   }
 
+  Future<void> _removeTrack(SimpleTrackDto track) async {
+    final success = await removeTrackFromPlaylistAction(
+      widget.playlist.kind,
+      track.id,
+      track.albumId,
+    );
+    if (!mounted) return;
+    if (success) {
+      await widget.refresh();
+    } else {
+      showAppError('Не удалось удалить трек из плейлиста');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -262,6 +319,17 @@ class _PlaylistContentState extends State<_PlaylistContent> {
         type: Platform.isAndroid ? null : 'Плейлист',
         actionsSpacing: 6,
         title: widget.playlist.title,
+        subtitleWidget: context.isDesktop
+            ? Text(
+                _playlistSummary,
+                textAlign: context.isNarrow
+                    ? TextAlign.center
+                    : TextAlign.start,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyLarge?.copyWith(color: cs.onSurfaceVariant),
+              )
+            : null,
         coverUrl: widget.playlist.coverUrl,
         titleTrailing: AppContextMenu<String>(
           sheetTitle: 'Плейлист',
@@ -455,14 +523,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                 queue: _localTracks,
                 index: index,
                 playlist: widget.playlist,
-                onRemove: () async {
-                  final success = await removeTrackFromPlaylistAction(
-                    widget.playlist.kind,
-                    track.id,
-                    track.albumId,
-                  );
-                  if (success) unawaited(widget.refresh());
-                },
+                onRemove: () => _removeTrack(track),
               );
             },
           )
@@ -485,14 +546,7 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                     index: index,
                     playlist: widget.playlist,
                     dragEnabled: true,
-                    onRemove: () async {
-                      final success = await removeTrackFromPlaylistAction(
-                        widget.playlist.kind,
-                        track.id,
-                        track.albumId,
-                      );
-                      if (success) unawaited(widget.refresh());
-                    },
+                    onRemove: () => _removeTrack(track),
                   ),
                 );
               },

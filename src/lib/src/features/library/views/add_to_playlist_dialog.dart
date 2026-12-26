@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:yayma/src/features/core/providers/notification_provider.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
@@ -56,16 +55,7 @@ class AddToPlaylistDialog extends SignalWidget {
         if (!value.startsWith('add_to_')) return;
         final kind = int.tryParse(value.substring(7));
         if (kind == null) return;
-        final success = await addTrackToPlaylistAction(
-          kind,
-          track.id,
-          track.albumId,
-        );
-        if (success) {
-          showAppSuccess('Трек добавлен в плейлист');
-        } else {
-          showAppError('Ошибка при добавлении трека');
-        }
+        await toggleTrackInPlaylistAction(kind, track.id, track.albumId);
       },
       actionsBuilder: () {
         final membershipKinds =
@@ -146,7 +136,7 @@ class AddToPlaylistDialog extends SignalWidget {
                       style: TextStyle(color: cs.onSurface),
                     ),
                     onTap: () async {
-                      final success = await addTrackToPlaylistAction(
+                      await toggleTrackInPlaylistAction(
                         playlist.kind,
                         track.id,
                         track.albumId,
@@ -154,11 +144,6 @@ class AddToPlaylistDialog extends SignalWidget {
 
                       if (context.mounted) {
                         Navigator.pop(context);
-                        if (success) {
-                          showAppSuccess("Трек добавлен в '${playlist.title}'");
-                        } else {
-                          showAppError('Ошибка при добавлении трека');
-                        }
                       }
                     },
                   );
