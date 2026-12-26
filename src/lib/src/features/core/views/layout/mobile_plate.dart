@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -54,7 +56,7 @@ class MiniPlateSurface {
   );
 
   /// Opacity of the plate background.
-  double get alpha => lyricsStyle ? 0.82 : 1.0;
+  double get alpha => lyricsStyle ? (Platform.isAndroid ? 0.82 : 0.86) : 1.0;
 
   /// Blur sigma of the plate backdrop.
   double get blur => lyricsStyle ? 0.0 : 2.0;

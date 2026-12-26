@@ -141,7 +141,9 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
             ? MobileTrackLayout.contentPadding
             : widget.contentPadding ??
                   EdgeInsets.symmetric(
-                    horizontal: isNarrow ? 8 : 12,
+                    horizontal: DesktopTrackLayout.horizontalPadding(
+                      isNarrow: isNarrow,
+                    ),
                     vertical: isNarrow ? 4 : 8,
                   );
 
@@ -215,7 +217,7 @@ class _CommonTrackTileState extends State<CommonTrackTile> {
                                       left:
                                           !Platform.isAndroid &&
                                               widget.leading is AppCover
-                                          ? 20
+                                          ? DesktopTrackLayout.leadingInset
                                           : 0,
                                     ),
                                     child: _LeadingPlayingBadge(

@@ -9,6 +9,7 @@ import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/horizontal_shelf.dart';
 import 'package:yayma/src/features/core/views/widgets/media_card.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
+import 'package:yayma/src/features/core/views/widgets/search_field_icon.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_list.dart';
@@ -145,18 +146,28 @@ class _SearchViewState extends State<SearchView> {
                                             ),
                                           ),
                                   ),
-                              prefixIcon: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: isNarrow ? 12 : 16,
-                                ),
-                                child: Icon(
-                                  Icons.search,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                  size: isNarrow ? 24 : 32,
-                                ),
-                              ),
+                              prefixIcon: context.isDesktop
+                                  ? SearchFieldIcon(
+                                      coverInset: DesktopTrackLayout.coverInset(
+                                        isNarrow: isNarrow,
+                                      ),
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                      size: isNarrow ? 24 : 32,
+                                    )
+                                  : Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: isNarrow ? 12 : 16,
+                                      ),
+                                      child: Icon(
+                                        Icons.search,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                        size: isNarrow ? 24 : 32,
+                                      ),
+                                    ),
                               filled: true,
                               fillColor: Theme.of(
                                 context,
@@ -482,9 +493,9 @@ class _SearchResultsState extends State<_SearchResults> {
                 padding: EdgeInsets.only(
                   left: Platform.isAndroid
                       ? 0
-                      : context.isNarrow
-                      ? 28
-                      : 32,
+                      : DesktopTrackLayout.coverInset(
+                          isNarrow: context.isNarrow,
+                        ),
                 ),
                 height: 240,
                 itemCount: results.artists.length,
@@ -508,9 +519,9 @@ class _SearchResultsState extends State<_SearchResults> {
                 padding: EdgeInsets.only(
                   left: Platform.isAndroid
                       ? 0
-                      : context.isNarrow
-                      ? 28
-                      : 32,
+                      : DesktopTrackLayout.coverInset(
+                          isNarrow: context.isNarrow,
+                        ),
                 ),
                 height: 240,
                 itemCount: results.albums.length,

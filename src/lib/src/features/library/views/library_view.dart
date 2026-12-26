@@ -15,6 +15,7 @@ import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/horizontal_scroll_fade.dart';
 import 'package:yayma/src/features/core/views/widgets/media_card.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
+import 'package:yayma/src/features/core/views/widgets/search_field_icon.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_list.dart';
@@ -468,6 +469,10 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
             tracks.isNotEmpty &&
             tracks.every((track) => downloadedTracks.contains(track.id));
         final downloadActionsWidth = allDownloaded ? 112.0 : 48.0;
+        const trackContentPadding = EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 8,
+        );
 
         return ScrollHeader(
           fadeBodyOnScroll: true,
@@ -512,11 +517,19 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                           suffixIconConstraints: const BoxConstraints(
                             minWidth: 56,
                           ),
-                          prefixIcon: Icon(
-                            Icons.search,
-                            color: cs.onSurface.withValues(alpha: 0.38),
-                            size: 20,
-                          ),
+                          prefixIcon: context.isDesktop
+                              ? SearchFieldIcon(
+                                  coverInset:
+                                      trackContentPadding.left +
+                                      DesktopTrackLayout.leadingInset,
+                                  size: 20,
+                                  color: cs.onSurface.withValues(alpha: 0.38),
+                                )
+                              : Icon(
+                                  Icons.search,
+                                  color: cs.onSurface.withValues(alpha: 0.38),
+                                  size: 20,
+                                ),
                           suffixIcon: widget.searchController.text.isNotEmpty
                               ? IconButton(
                                   icon: Icon(
@@ -707,10 +720,7 @@ class _LikedTracksTabState extends State<_LikedTracksTab> {
                           version: track.version,
                           artists: track.artists,
                           albumId: track.albumId,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 8,
-                          ),
+                          contentPadding: trackContentPadding,
                           artistFontSize: isNarrow ? 14 : 16,
                           leading: AppCover(
                             coverUrl: track.coverUrl,
@@ -902,24 +912,31 @@ class _PlaylistsTab extends StatelessWidget {
             itemCount: playlists.length + 1,
             itemBuilder: (context, index) {
               if (index == 0) {
+                final tileRadius = BorderRadius.circular(AppRadius.md);
                 return Column(
                   children: [
                     AspectRatio(
                       aspectRatio: 1,
-                      child: Material(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHigh
-                            .withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(16),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: onCreate,
-                          child: Center(
-                            child: Icon(
-                              Icons.add_rounded,
-                              size: 48,
-                              color: Theme.of(context).colorScheme.primary,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: tileRadius,
+                          boxShadow: context.isDesktop ? appCoverShadows : null,
+                        ),
+                        child: Material(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHigh
+                              .withValues(alpha: 0.6),
+                          borderRadius: tileRadius,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: onCreate,
+                            child: Center(
+                              child: Icon(
+                                Icons.add_rounded,
+                                size: 48,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
                             ),
                           ),
                         ),
@@ -1239,18 +1256,10 @@ class _PlaylistCardState extends State<_PlaylistCard> {
                   aspectRatio: 1,
                   child: Stack(
                     children: [
-                      Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          child: AppCover(
-                            coverUrl: playlist.coverUrl,
-                            size: 200,
-                            borderRadius: AppRadius.md,
-                          ),
-                        ),
+                      AppCover(
+                        coverUrl: playlist.coverUrl,
+                        size: 200,
+                        borderRadius: AppRadius.md,
                       ),
                       if (hovered)
                         Positioned.fill(
@@ -1290,16 +1299,18 @@ class _PlaylistCardState extends State<_PlaylistCard> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  '${playlist.trackCount} треков',
-                  style: TextStyle(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: 0.38),
-                    fontSize: 13,
+                if (!context.isDesktop) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '${playlist.trackCount} треков',
+                    style: TextStyle(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.onSurface.withValues(alpha: 0.38),
+                      fontSize: 13,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           );

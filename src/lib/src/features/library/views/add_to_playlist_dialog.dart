@@ -6,7 +6,6 @@ import 'package:signals_flutter/signals_flutter.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
-import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 import 'package:yayma/src/features/core/views/widgets/smooth_scroll.dart';
 import 'package:yayma/src/features/core/views/widgets/track_context_sheet.dart';
 import 'package:yayma/src/features/library/providers/library_provider.dart';
@@ -104,32 +103,11 @@ class AddToPlaylistDialog extends SignalWidget {
                 itemBuilder: (context, index) {
                   final playlist = playlists[index];
                   return ListTile(
-                    leading: ClipRRect(
-                      borderRadius: BorderRadius.circular(AppRadius.xs),
-                      child: playlist.coverUrl != null
-                          ? RustCachedImage(
-                              imageUrl: playlist.coverUrl,
-                              width: 48,
-                              height: 48,
-                              errorWidget: Container(
-                                width: 48,
-                                height: 48,
-                                color: cs.onSurface.withValues(alpha: 0.1),
-                                child: Icon(
-                                  Icons.library_music_rounded,
-                                  color: cs.onSurface.withValues(alpha: 0.24),
-                                ),
-                              ),
-                            )
-                          : Container(
-                              width: 48,
-                              height: 48,
-                              color: cs.onSurface.withValues(alpha: 0.1),
-                              child: Icon(
-                                Icons.library_music_rounded,
-                                color: cs.onSurface.withValues(alpha: 0.24),
-                              ),
-                            ),
+                    leading: AppCover(
+                      coverUrl: playlist.coverUrl,
+                      size: 48,
+                      radius: AppRadius.xs,
+                      placeholderIcon: Icons.library_music_rounded,
                     ),
                     title: Text(
                       playlist.title,

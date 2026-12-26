@@ -15,6 +15,7 @@ import 'package:yayma/src/features/core/views/widgets/app_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/common_ui.dart';
 import 'package:yayma/src/features/core/views/widgets/download_menu.dart';
 import 'package:yayma/src/features/core/views/widgets/responsive.dart';
+import 'package:yayma/src/features/core/views/widgets/search_field_icon.dart';
 import 'package:yayma/src/features/core/views/widgets/tab_visibility.dart';
 import 'package:yayma/src/features/core/views/widgets/track_list.dart';
 import 'package:yayma/src/features/core/views/widgets/track_tile.dart';
@@ -464,10 +465,18 @@ class _PlaylistContentState extends State<_PlaylistContent> {
                 hintStyle: TextStyle(
                   color: cs.onSurface.withValues(alpha: 0.24),
                 ),
-                prefixIcon: Icon(
-                  Icons.search,
-                  color: cs.onSurface.withValues(alpha: 0.38),
-                ),
+                prefixIcon: context.isDesktop
+                    ? SearchFieldIcon(
+                        coverInset: DesktopTrackLayout.coverInset(
+                          isNarrow: context.isNarrow,
+                        ),
+                        size: 24,
+                        color: cs.onSurface.withValues(alpha: 0.38),
+                      )
+                    : Icon(
+                        Icons.search,
+                        color: cs.onSurface.withValues(alpha: 0.38),
+                      ),
                 suffixIcon: widget.searchController.text.isNotEmpty
                     ? IconButton(
                         icon: Icon(
@@ -686,7 +695,7 @@ class _TrackTile extends StatelessWidget {
     final dragIndicator = Icon(
       Icons.drag_indicator_rounded,
       color: cs.onSurface.withValues(alpha: 0.38),
-      size: 20,
+      size: DesktopTrackLayout.leadingInset,
     );
     final dragHandle = dragEnabled
         ? ReorderableDragStartListener(index: index, child: dragIndicator)

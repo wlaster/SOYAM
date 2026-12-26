@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/utils/search_terms.dart';
 import 'package:yayma/src/features/core/views/widgets/choice_sheet.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
+import 'package:yayma/src/features/core/views/widgets/search_field_icon.dart';
 
 class AppContextMenuItem<T> {
   final T? value;
@@ -188,8 +190,9 @@ class AppContextMenu<T> extends StatelessWidget {
   Widget _buildItemContent(
     BuildContext context,
     AppContextMenuItem<T> item,
-    int index,
-  ) {
+    int index, {
+    EdgeInsetsGeometry? padding,
+  }) {
     final leading =
         item.leading ??
         (item.icon != null
@@ -227,7 +230,16 @@ class AppContextMenu<T> extends StatelessWidget {
                 _SearchableSubmenu<T>(
                   parentMenuContext: context,
                   items: item.subItems!,
-                  itemBuilder: (item) => _buildItemContent(context, item, 0),
+                  itemBuilder: (item) => _buildItemContent(
+                    context,
+                    item,
+                    0,
+                    padding: context.isDesktop
+                        ? const EdgeInsets.symmetric(
+                            horizontal: _SearchableSubmenu.itemInset,
+                          )
+                        : null,
+                  ),
                 ),
               ]
             : item.subItems!
@@ -248,6 +260,7 @@ class AppContextMenu<T> extends StatelessWidget {
 
     return MenuItemButton(
       style: ButtonStyle(
+        padding: padding == null ? null : WidgetStatePropertyAll(padding),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
@@ -277,6 +290,10 @@ class AppContextMenu<T> extends StatelessWidget {
 }
 
 class _SearchableSubmenu<T> extends StatefulWidget {
+  static const itemInset = 20.0;
+  static const listInset = 4.0;
+  static const fieldInset = 8.0;
+
   const _SearchableSubmenu({
     required this.items,
     required this.itemBuilder,
@@ -327,14 +344,23 @@ class _SearchableSubmenuState<T> extends State<_SearchableSubmenu<T>> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(_SearchableSubmenu.fieldInset),
             child: TextField(
               key: const ValueKey('playlist-menu-search'),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: 'Поиск плейлиста',
-                prefixIcon: Icon(Icons.search_rounded),
+                prefixIcon: context.isDesktop
+                    ? const SearchFieldIcon(
+                        coverInset:
+                            _SearchableSubmenu.listInset +
+                            _SearchableSubmenu.itemInset -
+                            _SearchableSubmenu.fieldInset,
+                        size: 24,
+                        icon: Icons.search_rounded,
+                      )
+                    : const Icon(Icons.search_rounded),
                 isDense: true,
-                border: OutlineInputBorder(
+                border: const OutlineInputBorder(
                   borderRadius: BorderRadius.all(Radius.circular(12)),
                 ),
               ),
@@ -362,7 +388,7 @@ class _SearchableSubmenuState<T> extends State<_SearchableSubmenu<T>> {
                         child: ListView.separated(
                           controller: _scroll,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
+                            horizontal: _SearchableSubmenu.listInset,
                             vertical: 4,
                           ),
                           itemCount: filtered.length,
@@ -376,7 +402,7 @@ class _SearchableSubmenuState<T> extends State<_SearchableSubmenu<T>> {
           ),
           for (final item in widget.items.where((item) => item.pinned))
             Padding(
-              padding: const EdgeInsets.all(4),
+              padding: const EdgeInsets.all(_SearchableSubmenu.listInset),
               child: widget.itemBuilder(item),
             ),
         ],

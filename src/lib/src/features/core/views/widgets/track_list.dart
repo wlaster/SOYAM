@@ -3,6 +3,16 @@ import 'dart:io';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:material_ui/material_ui.dart';
 
+abstract final class DesktopTrackLayout {
+  static const double leadingInset = 20;
+
+  static double horizontalPadding({required bool isNarrow}) =>
+      isNarrow ? 8 : 12;
+
+  static double coverInset({required bool isNarrow}) =>
+      horizontalPadding(isNarrow: isNarrow) + leadingInset;
+}
+
 abstract final class MobileTrackLayout {
   static const double coverSize = 40;
   static const double rowHeight = 64;

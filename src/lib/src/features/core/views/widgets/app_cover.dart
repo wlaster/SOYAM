@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:m3e_core/m3e_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yayma/src/features/core/theme/app_tokens.dart';
 import 'package:yayma/src/features/core/views/widgets/fullscreen_cover.dart';
 import 'package:yayma/src/features/core/views/widgets/hover_scale.dart';
+import 'package:yayma/src/features/core/views/widgets/responsive.dart';
 import 'package:yayma/src/features/core/views/widgets/rust_cached_image.dart';
 
 /// Single shared cover placeholder. All other placeholders delegate here.
@@ -144,6 +146,7 @@ class AppCover extends StatelessWidget {
     }
 
     final Widget content;
+    final shadows = context.isDesktop ? appCoverShadows : null;
     final placeholderColor = Theme.of(
       context,
     ).colorScheme.onSurface.withValues(alpha: 0.1);
@@ -153,6 +156,7 @@ class AppCover extends StatelessWidget {
         width: size,
         height: size,
         color: placeholderColor,
+        boxShadow: shadows,
         child: image,
       );
     } else {
@@ -163,6 +167,7 @@ class AppCover extends StatelessWidget {
           color: placeholderColor,
           borderRadius: circle ? null : BorderRadius.circular(effectiveRadius),
           shape: circle ? BoxShape.circle : BoxShape.rectangle,
+          boxShadow: shadows,
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(

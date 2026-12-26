@@ -5,13 +5,18 @@
 library;
 
 import 'package:flutter/animation.dart';
-import 'package:material_ui/material_ui.dart' show ColorScheme, Colors;
+import 'package:material_ui/material_ui.dart'
+    show BoxShadow, ColorScheme, Colors;
+
+const appCoverShadows = [
+  BoxShadow(color: Color(0x4D000000), blurRadius: 6, offset: Offset(0, 2)),
+];
 
 Color desktopPlayerSurface(ColorScheme colors) => Color.lerp(
   colors.surfaceContainerHighest,
   Colors.black,
   0.4,
-)!.withValues(alpha: 0.88);
+)!.withValues(alpha: 0.92);
 
 abstract final class AppRadius {
   static const double xs = 8;
